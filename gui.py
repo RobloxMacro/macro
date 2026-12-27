@@ -46,6 +46,9 @@ NO_SLOT, COMBO_LENGTH = "–", 5
 ONE_ROUTE = "Only one"      # shown when the macro has no routes to choose from
 # key in config.json -> its name in the window and the slots to choose from (1 on the gear is the transformation)
 COMBOS = {"combat_skills": ("Skill combo", "2345"), "titan_skills": ("Titan combo", "1234")}
+RAID_COMBOS = {"raid_moves": ("Moves used all the time", "1235", "Titan form: each one again as soon as it is ready."),
+               "raid_once_moves": ("Moves used once", "1235", "Once after every transformation, right away."),
+               "raid_first_moves": ("Moves at the start", "2345", "Before transforming, as soon as the raid begins.")}  # in combat
 RANGES = ("Close", "Medium", "Long")    # from where each skill of the skill combo is used (keys.combo_ranges)
 # What the window tells about a run: (line of the log, what is shown, colour). The log file keeps every detail.
 ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
@@ -280,8 +283,20 @@ class App:
         self.late_var = tk.IntVar()
         start = len(inside.winfo_children())
         page = part("Fight", "Raid")
-        small(page, "Titan form: moves 1 and 2 whenever they are ready, and fast punches in between.", pady=(0, px(8)))
-        number(page, "Use move 3 at", "How much health the boss has left at most", self.late_var, 5, 100, 5, lambda n: f"{n} %")
+        number(page, "Use move 3 at", "How much health you have left at most", self.late_var, 5, 100, 5, lambda n: f"{n} %")
+        self.key_chest_var = tk.BooleanVar()
+        switch(page, "Open the chest that needs a key", self.key_chest_var,
+               lambda: self.changed("Chest that needs a key: " + ("open it" if self.key_chest_var.get() else "leave it")))
+        for key, (label, slots, hint) in RAID_COMBOS.items():
+            page = part("Fight", label)
+            line = tk.Frame(page, bg=w.BG)
+            line.pack(anchor="w")
+            self.combo_vars[key] = [tk.StringVar(value=NO_SLOT) for _ in range(COMBO_LENGTH)]
+            self.tiles[key] = [w.Tile(line, look, var, slots, NO_SLOT, lambda key=key, i=i: self.choose_combo(key, i))
+                               for i, var in enumerate(self.combo_vars[key])]
+            for tile in self.tiles[key]:
+                tile.pack(side="left", padx=(0, px(8)))
+            small(page, hint, pady=(px(8), 0))
         self.raid_parts = [(f, f.pack_info()) for f in inside.winfo_children()[start:]]
 
         # -- Mission: what the macro chooses in the menu
@@ -550,6 +565,7 @@ class App:
         self.route_box.set(routes or [ONE_ROUTE], off=not routes)
         self.shift_var.set(int(round(self.cfg["combat"]["shift_at_fraction"] * 100)))
         self.late_var.set(int(round(self.cfg["combat"].get("raid_late_at", .6) * 100)))
+        self.key_chest_var.set(bool(self.cfg["combat"].get("raid_key_chest", True)))
         self._show_fight()
         self.runs_var.set(int(self.cfg["mission"]["max_runs"]))
         self.menu_var.set(int(self.cfg["mission"].get("menu_after_retries", 0)))
@@ -566,7 +582,7 @@ class App:
         self._show_keys()
         self.gather_var.set(bool(self.cfg["combat"].get("gather", True)))
         for key, boxes in self.combo_vars.items():
-            combo = [str(x) for x in self.cfg["keys"].get(key, [])]
+            combo = [str(x) for x in self.cfg["combat" if key in RAID_COMBOS else "keys"].get(key, [])]
             for i, var in enumerate(boxes):
                 var.set(combo[i] if i < len(combo) else NO_SLOT)
         for i, var in enumerate(self.range_vars):
@@ -590,7 +606,9 @@ class App:
             messagebox.showwarning("AOTR Macro", "Please enter numbers only.")
             return False
         cfg = config.load()  # re-read: keep any hand edits to config.json
-        cfg["combat"]["shift_at_fraction"], cfg["combat"]["raid_late_at"] = shift / 100, late
+        fight = {"shift_at_fraction": shift / 100, "raid_late_at": late, "raid_key_chest": bool(self.key_chest_var.get()),
+                 **{key: self._combo(key) for key in RAID_COMBOS}}
+        cfg["combat"].update(fight)
         mission = {"max_runs": runs, "menu_after_retries": menu, "restart_minutes": minutes, "difficulty": self.difficulty_var.get().upper(),
                    "auto_menus": bool(self.first_var.get()),
                    "modifiers": [n for n, var in self.mod_vars.items() if var.get()] if self.own_var.get() else None}
@@ -605,7 +623,7 @@ class App:
         self._write_config(cfg)
         self.cfg = cfg
         if self.runner:  # the running macro picks these up straight away
-            self.runner.cfg["combat"]["shift_at_fraction"], self.runner.cfg["combat"]["raid_late_at"] = shift / 100, late
+            self.runner.cfg["combat"].update(fight)
             self.runner.cfg["mission"].update(mission)
             self.runner.cfg["safety"]["save_debug_frames"] = log.PICTURES[0] = bool(self.frames_var.get())
             self.runner.cfg["combat"]["gather"] = bool(self.gather_var.get())
