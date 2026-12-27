@@ -21,12 +21,14 @@ WIDE = W / H
 # parts of that picture (x0, y0, x1, y1)
 BARS = (652, 1110, 1908, 1440)
 GOALS = (2048, 195, 2560, 432)
+BOSS = (700, 0, 1860, 165)          # name and health of the boss in a raid
 SKIP = (2240, 1296, 2560, 1440)     # "SKIP [E]" during a cutscene
 CORNER = (1920, 990, 2560, 1440)    # PLAY in the lobby
 TABS = (0, 0, 1860, 172)            # GEAR UP, QUESTS, ... in the lobby
 # the rows of gold buttons: centres in x, width, height of the row
 ROWS = {"difficulty": ((.3137, .4113, .509), .0883, .8056), "room": ((.4014, .5, .5986), .0883, .8056),
         "end": ((.3922, .5, .6078), .1, .7833), "dialog": ((.4527, .5473), .0742, None),
+        "raid": ((.3627, .4605), .0883, .8056),
         "mode": ((.4113,), .0883, .8056), "modifiers": ((.5,), .0883, .8056)}
 # pages without such buttons: where their words stand, and which part of the picture they are in
 WORDS = {"lobby": ((("PLAY", .874, .853),), "corner"),
@@ -114,6 +116,7 @@ class Layout:
         self.size = None            # (width, height) of the window
         self.window = None          # the last picture of it, as it is
         self.plain = True           # 16:9: nothing to do
+        self.raid = False           # a raid: the bar of the boss is there too (set by the runner)
         self.note = None            # called with one line of text for the log
         self._fix((W, H))
 
@@ -184,7 +187,10 @@ class Layout:
     def _mission_parts(self):
         """Where the game draws them bigger than on 16:9, they have to be covered there too."""
         k, g = max(1, self.bars.m / self.world.m), max(1, self.goals.m / self.world.m)
-        return [(self.bars, _grown(BARS, k, (W / 2, H))), (self.goals, _grown(GOALS, g, (W, 228)))]
+        parts = [(self.bars, _grown(BARS, k, (W / 2, H))), (self.goals, _grown(GOALS, g, (W, 228)))]
+        if self.raid:       # as big as the other bars, and it keeps to the top
+            parts.append((Map.about(self.bars.m, (W / 2, 0), (self.size[0] / 2, 0)), BOSS))
+        return parts
 
     def _put_together(self, out, window, whole, parts):
         whole.put(out, window)

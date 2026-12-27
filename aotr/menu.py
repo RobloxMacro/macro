@@ -1,6 +1,7 @@
 """From the end panel back to the menu and into the same mission again (the player: after 10 RETRYs):
 LEAVE -> lobby -> PLAY -> MISSIONS -> map -> OBJECTIVES: game mode -> difficulty -> REWARDS on -> CREATE -> MODIFIERS
 (only when some were chosen in the window, modifiers.py) -> START.
+A raid: PLAY -> RAIDS -> the titan on the right -> difficulty -> REWARDS on -> CREATE -> MODIFIERS -> START.
 Nothing is clicked blindly: every step first looks which page is open (gold buttons by colour, their places never change;
 the rest by reading a few narrow spots) and after CREATE map and difficulty are read once more before START.
 The same way back when the connection was lost (offline.py): Reconnect -> SELECT under SLOT A (slots.py) -> PLAY -> NO to
@@ -15,17 +16,20 @@ from .inputs import RobloxNotInFront
 ROW = .8056                    # the gold buttons at the bottom of every panel
 PAGES = {                      # which buttons are there (centres) -> which page it is
     "difficulty": (.3137, .4113, .509),   # BACK, OBJECTIVES, CREATE
+    "raid": (.3627, .4605),               # BACK, CREATE: the difficulty of a raid
     "room": (.4014, .5, .599),            # LEAVE, MODIFIERS, START
     "mode": (.4113,),                     # BACK under the game modes
     "modifiers": (.5,),                   # BACK under the modifiers
 }
 OBJECTIVES, CREATE = (.4113, ROW), (.509, ROW)
 LEAVE_ROOM, START, MODE_BACK, MODIFIERS = (.4014, ROW), (.599, ROW), (.4113, ROW), (.5, ROW)
-PLAY, MISSIONS, GEAR_UP = (.873, .853), (.22, .58), (.045, .077)
+PLAY, MISSIONS, RAIDS, GEAR_UP = (.873, .853), (.22, .58), (.409, .58), (.045, .077)
+CREATE_RAID = (.4605, ROW)
 TITLE_PLAY, LOBBY_CARD = (.5, .565), (.408, .5)
 REWARDS, REWARDS_ON = (.4113, .566), [.385, .553, .055, .026]  # the switch under REWARDS (luck rates): gold = on
 ARROWS = {-1: (.2595, .4475), 1: (.5635, .4475)}
 MAPS = {"SHIGANSHINA": (.69, .385), "TROST": (.69, .51), "OUTSKIRTS": (.69, .645), "FOREST": (.69, .77)}
+RAID_TITANS = {"ATTACK": (.69, .385), "ARMORED": (.69, .51), "FEMALE": (.69, .645), "COLOSSAL": (.69, .77)}
 CARDS = (.298, .417, .5315)    # the three game modes
 NOWHERE = (.5, .215)           # the cursor waits here: a button goes dark while it is on it
 DIFFICULTIES = ("EASY", "NORMAL", "HARD", "SEVERE", "ABERRANT", "FREEDOM")
@@ -163,7 +167,16 @@ class Menu:
 
     def _map(self, frame, region):
         want = self.cfg["mission"]["map"]
-        return self._title(frame, region, [want] + [m for m in MAPS if m != want])
+        return self._title(frame, region, [want] + [m for m in self.maps if m != want])
+
+    @property
+    def raid(self):
+        return self.cfg["mission"].get("mode") == "RAID"
+
+    @property
+    def maps(self):
+        """What can be chosen on the right: the maps, or in a raid the titans."""
+        return RAID_TITANS if self.raid else MAPS
 
     # -- clicking ----------------------------------------------------------------
     def _click(self, what, point, wait=1.2, sure=False):
@@ -297,7 +310,10 @@ class Menu:
         self.safety.sleep(1)
 
     def on_cards(self, frame):
-        self._click("MISSIONS", MISSIONS)
+        if self.raid:
+            self._click("RAIDS", RAIDS)
+        else:
+            self._click("MISSIONS", MISSIONS)
 
     def on_modifiers(self, frame):
         if self.modifiers.step(frame):
@@ -313,7 +329,19 @@ class Menu:
         self.unread = 0
         return True
 
+    def on_raid(self, frame):
+        """The same page as for a mission, only without OBJECTIVES."""
+        if not self.raid:
+            return self._click("BACK", (PAGES["raid"][0], ROW))
+        self.mode_set = self.cfg["mission"]["map"]
+        self._choose(frame, CREATE_RAID)
+
     def on_difficulty(self, frame):
+        if self.raid:
+            return self._click("BACK", (PAGES["difficulty"][0], ROW))
+        self._choose(frame, CREATE)
+
+    def _choose(self, frame, create):
         m = self.cfg["mission"]
         shown = self._map(frame, [.235, .283, .35, .055])
         if shown != m["map"]:
@@ -337,15 +365,15 @@ class Menu:
                 and self.clicks.get("REWARDS", 0) < 2:
             return self._click("REWARDS", REWARDS, .8)
         self.modifiers.begin()      # a new room
-        self._click("CREATE (%s, %s, %s)" % (m["map"], m["mode"], want or "difficulty as it is"), CREATE, 1.5)
+        self._click("CREATE (%s, %s, %s)" % (m["map"], m["mode"], want or "difficulty as it is"), create, 1.5)
 
     def _map_point(self, frame):
         """Where to click for the map: the one with its name over it, else its usual place in the list."""
         want = self.cfg["mission"]["map"]
-        for x, y in MAPS.values():
+        for x, y in self.maps.values():
             if self._title(frame, [x - .065, y - .068, .13, .036], [want]):
                 return x, y
-        return MAPS.get(want, MAPS["SHIGANSHINA"])
+        return self.maps.get(want) or next(iter(self.maps.values()))
 
     def on_mode(self, frame):
         """The game modes of this map: the chosen one is bright, the others are grey."""

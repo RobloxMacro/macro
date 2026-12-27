@@ -10,6 +10,7 @@ from .heal import Heal
 from .inputs import RobloxNotInFront
 from .menu import Menu
 from .offline import Offline
+from .raid import Raid
 from .rewards import Rewards
 from .safety import EmergencyStop
 from .start import Start
@@ -24,7 +25,10 @@ EMPTY = 5, 2, 15    # 0 spears have to be read this often in a row, over this ma
 class Runner:
     def __init__(self, cfg, cap, inp, safety, reader):
         self.cfg, self.cap, self.inp, self.safety, self.reader = cfg, cap, inp, safety, reader
-        self.combat = Combat(cfg, inp, safety)
+        self.raid = cfg["mission"].get("mode") == "RAID"
+        self.combat = (Raid if self.raid else Combat)(cfg, inp, safety)
+        if hasattr(cap, "layout"):
+            cap.layout.raid = self.raid
         self.combat.kills.reader = reader
         self.rewards = Rewards(reader)   # what every run gave, to a Discord webhook
         self.start = Start(cfg, cap, inp, safety)
@@ -131,6 +135,8 @@ class Runner:
         now = time.monotonic()
         if self.state != "MENU" and self.offline.check(frame):
             self._lost(frame)
+        if self.raid and self.state not in ("IN_MISSION", "MISSION_END", "HEAL") and (self.state != "MENU" or self.menu.started):
+            self.combat.skip_cutscene(frame)    # a raid begins with one, before any bars are there
         if self.state == "MENU":
             return self._through_menu(frame)
         if self.state == "HEAL":
@@ -138,7 +144,9 @@ class Runner:
         if self.state == "IN_MISSION":
             # OCR takes seconds: while fighting, the screen check runs in the background
             # so the fight never waits for it
-            screen = vision.end_screen(frame) and "MISSION_END" or self._identify_background(frame)
+            screen = vision.end_screen(frame) and "MISSION_END"
+            if not screen and not (self.raid and self.combat.looting):      # the chests are no page to read
+                screen = self._identify_background(frame)
         elif vision.end_screen(frame):
             screen = "MISSION_END"
         elif self._reloading is not None and now - self._reloading < self.cfg["mission"].get("reload_seconds", 90):
@@ -419,6 +427,8 @@ class Runner:
         there = vision.mission_loaded(frame, self.cfg)
         self._loaded_since = (self._loaded_since or now) if there else None
         need = self.cfg["mission"].get("loaded_seconds", 2.0) if reloading else .5
+        if self.raid:       # the cutscene is over, so everything is there already
+            need = min(need, .8)
         if there and now - self._loaded_since >= need or now - self.state_since > 20:
             if reloading:
                 self.log.info("the new mission is loaded -> starting run %d", self.runs + 1)

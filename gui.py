@@ -58,6 +58,8 @@ ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
     (r"the new mission is loaded -> starting run (\d+)", r"Run \1 started", ""),
     (r"mission over: run (\d+)", r"Run \1 done", ""),
     (r"RETRY pressed \((\d+) of (\d+) until the menu\)", r"Retry \1 (at \2 it leaves to the menu)", ""),
+    (r"the raid is over: opening the chests", "Opening the chests", ""),
+    (r"next part of the raid \((\d+)\)", r"Raid: part \1", ""),
     (r"heal: the injury is healed", "Injury healed", ""),
     (r"heal: it did not work", "The injury could not be healed, going on", "~"),
     (r"retry (\d+) of \d+ is due", r"Retry \1: leaving to the menu", ""),
@@ -254,6 +256,7 @@ class App:
         self.shift_var, self.gather_var = tk.IntVar(), tk.BooleanVar()
         self.macro_box = pick(page, "Macro", None, self.macro_var, config.macros(self.cfg), self.choose_macro)
         self.route_box = pick(page, "Route", "How it flies to gather the titans", self.route_var, [ONE_ROUTE], self.choose_route)
+        start = len(page.winfo_children())      # from here on: only for the missions, a raid has its own settings
         self.gather_box = switch(page, "Gather titans first", self.gather_var,
                                  lambda: self.changed("Gather titans first: " + ("on" if self.gather_var.get() else "off")))
         self.combo_vars, self.tiles = {}, {}
@@ -272,6 +275,15 @@ class App:
                 small(page, "Used from left to right, then again. Close: right above the titans. Long: from high up.", pady=(px(8), 0))
         number(part("Fight"), "Transform at", "How full the shift bar has to be", self.shift_var, 10, 100, 5, lambda n: f"{n} %")
 
+        inside = self.pages["Fight"].inside
+        self.mission_parts = [(f, f.pack_info()) for f in inside.winfo_children()[start:]]
+        self.late_var = tk.IntVar()
+        start = len(inside.winfo_children())
+        page = part("Fight", "Raid")
+        small(page, "Titan form: moves 1 and 2 whenever they are ready, and fast punches in between.", pady=(0, px(8)))
+        number(page, "Use move 3 at", "How much health the boss has left at most", self.late_var, 5, 100, 5, lambda n: f"{n} %")
+        self.raid_parts = [(f, f.pack_info()) for f in inside.winfo_children()[start:]]
+
         # -- Mission: what the macro chooses in the menu
         self.difficulty_var, self.first_var, self.own_var = tk.StringVar(), tk.BooleanVar(), tk.BooleanVar()
         page = part("Mission", "Difficulty", line=False)
@@ -284,10 +296,11 @@ class App:
         self.mod_place = tk.Frame(page, bg=w.BG, height=1)
         self.mod_place.pack(fill="x")
         self.mod_flow = w.Flow(self.mod_place, look)
-        self.mod_vars = {}
+        self.mod_vars, self.mod_chips = {}, {}
         for name in modifiers.NAMES:
             self.mod_vars[name] = tk.BooleanVar()
-            self.mod_flow.add(w.Chip(self.mod_flow, look, name.title(), self.mod_vars[name], None, lambda name=name: self.choose_mission(name)))
+            self.mod_chips[name] = self.mod_flow.add(w.Chip(self.mod_flow, look, name.title(), self.mod_vars[name], None,
+                                                            lambda name=name: self.choose_mission(name)))
         page = part("Mission")
         switch(page, "Set up the first mission too", self.first_var, self.choose_mission, "Then Start also works in the lobby")
         small(page, "The macro sets this in the menu. A change counts after the mission that is running.", pady=(px(16), 0))
@@ -430,9 +443,21 @@ class App:
             self.macro_var.set(self.cfg.get("macro", ""))
             return
         config.use_macro(self.cfg, name)
+        modifiers.forget_played()       # its first mission is set up by hand
         self._write_config(self.cfg)
         self._load_settings()
         self.say(f"Macro: {name}")
+
+    def _show_fight(self):
+        """The settings that the chosen macro uses: a raid has others than a mission."""
+        raid = self.cfg["mission"].get("mode") == "RAID"
+        for f, _ in self.mission_parts + self.raid_parts:
+            f.pack_forget()
+        for f, how in self.raid_parts if raid else self.mission_parts:
+            f.pack(**how)
+        there = modifiers.names(self.cfg)
+        for name, chip in self.mod_chips.items():
+            chip.switch_off(name not in there)
 
     def choose_route(self):
         """Another route in the dropdown: save it right away, a running macro flies it from the next mission on."""
@@ -524,6 +549,8 @@ class App:
         self.route_var.set(self.cfg["combat"].get("route", "") if routes else ONE_ROUTE)
         self.route_box.set(routes or [ONE_ROUTE], off=not routes)
         self.shift_var.set(int(round(self.cfg["combat"]["shift_at_fraction"] * 100)))
+        self.late_var.set(int(round(self.cfg["combat"].get("raid_late_at", .6) * 100)))
+        self._show_fight()
         self.runs_var.set(int(self.cfg["mission"]["max_runs"]))
         self.menu_var.set(int(self.cfg["mission"].get("menu_after_retries", 0)))
         self.long_var.set(float(self.cfg["mission"].get("restart_minutes", 0)))
@@ -555,6 +582,7 @@ class App:
             stepper.commit(tell=False)      # a number that is being typed counts too
         try:
             shift = max(10, min(100, int(self.shift_var.get())))
+            late = max(5, min(100, int(self.late_var.get()))) / 100
             runs = max(0, int(self.runs_var.get()))
             menu = max(0, int(self.menu_var.get()))
             minutes = max(0.0, float(self.long_var.get()))
@@ -562,7 +590,7 @@ class App:
             messagebox.showwarning("AOTR Macro", "Please enter numbers only.")
             return False
         cfg = config.load()  # re-read: keep any hand edits to config.json
-        cfg["combat"]["shift_at_fraction"] = shift / 100
+        cfg["combat"]["shift_at_fraction"], cfg["combat"]["raid_late_at"] = shift / 100, late
         mission = {"max_runs": runs, "menu_after_retries": menu, "restart_minutes": minutes, "difficulty": self.difficulty_var.get().upper(),
                    "auto_menus": bool(self.first_var.get()),
                    "modifiers": [n for n, var in self.mod_vars.items() if var.get()] if self.own_var.get() else None}
@@ -577,7 +605,7 @@ class App:
         self._write_config(cfg)
         self.cfg = cfg
         if self.runner:  # the running macro picks these up straight away
-            self.runner.cfg["combat"]["shift_at_fraction"] = shift / 100
+            self.runner.cfg["combat"]["shift_at_fraction"], self.runner.cfg["combat"]["raid_late_at"] = shift / 100, late
             self.runner.cfg["mission"].update(mission)
             self.runner.cfg["safety"]["save_debug_frames"] = log.PICTURES[0] = bool(self.frames_var.get())
             self.runner.cfg["combat"]["gather"] = bool(self.gather_var.get())
