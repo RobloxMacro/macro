@@ -1,0 +1,104 @@
+"""What a raid shows and a mission does not: the health bar of the boss, the red skull on him, and the chests at the end.
+Places and colours are from the recording of 2026-12-27 15:38 (a Female Titan raid, 2558x1598)."""
+import os
+
+import cv2
+import numpy as np
+
+BAR = (835, 1744, 120, 142)         # the red bar at the top: left and right end, upper and lower edge (2560x1440)
+EDGES = (114, 147)                  # the golden lines above and below it
+SKY, FLOOR = 150, 1170              # between the bar of the boss and our own slots
+SIZES = (.5, .56, .63, .71, .8, .9, 1.0, 1.12)      # the skull is drawn bigger the closer he is
+LEAST = .62                         # how alike a skull has to be
+_skull = None
+
+
+def health(frame):
+    """How much health the boss has left, 0..1, or None: his bar is not there (or a flash covers it)."""
+    x0, x1, y0, y1 = BAR
+    for y in EDGES:
+        line = cv2.cvtColor(frame[y - 4:y + 5, x0 + 60:x1 - 60:3], cv2.COLOR_BGR2HSV)
+        gold = cv2.inRange(line, (10, 60, 60), (36, 255, 255))
+        if float((gold > 0).any(axis=0).mean()) < .6:
+            return None
+    bar = frame[y0:y1, x0:x1].astype(np.int16)
+    red = np.median(bar[..., 2] - bar[..., 1], axis=0) >= 18
+    # the edge that fits best: red left of it, grey right of it
+    edge = int(np.argmax(np.concatenate([[0], np.cumsum(np.where(red, 1, -1))])))
+    fits = (red[:edge].sum() + (~red[edge:]).sum()) / len(red)
+    return edge / len(red) if fits > .85 else None
+
+
+def _redness(part):
+    b, g, r = cv2.split(part)
+    return cv2.subtract(r, cv2.max(b, g))
+
+
+def skull(frame, near=None):
+    """(x, y, size) of the red skull that the game draws on the boss, in window fractions, or None. size = 1 when he is
+    right in front of us, about .55 from far away. near = (x, y) where it was a moment ago: looked at first, which is faster."""
+    global _skull
+    if _skull is None:
+        _skull = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), "skull.png"), cv2.IMREAD_GRAYSCALE)
+    H, W = frame.shape[:2]
+    if near:
+        x, y = int(near[0] * W), int(near[1] * H)
+        x0, y0 = max(0, x - 260), max(SKY, y - 220)
+        found = _skull_in(frame[y0:max(y0, min(FLOOR, y + 220)), x0:x + 260], x0, y0)
+        if found:
+            return found[0] / W, found[1] / H, found[2]
+    found = _skull_in(frame[SKY:FLOOR], 0, SKY)
+    return found and (found[0] / W, found[1] / H, found[2])
+
+
+def _skull_in(part, x0, y0):
+    if min(part.shape[:2]) < 80:
+        return None
+    red, pale = _redness(part), part.min(axis=2) if part.size < 1e6 else cv2.min(cv2.min(part[..., 0], part[..., 1]), part[..., 2])
+    half = cv2.resize(red, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    spots = []
+    for s in SIZES[::2]:        # roughly first, in half the size
+        mark = cv2.resize(_skull, None, fx=s * .5, fy=s * .5, interpolation=cv2.INTER_AREA)
+        like = cv2.matchTemplate(half, mark, cv2.TM_CCOEFF_NORMED)
+        for _ in range(3):
+            _, fit, _, (x, y) = cv2.minMaxLoc(like)
+            if fit < .4:
+                break
+            spots.append((fit, 2 * x + mark.shape[1], 2 * y + mark.shape[0]))
+            cv2.rectangle(like, (x - 12, y - 12), (x + 12, y + 12), 0, -1)
+    best = None
+    for _, x, y in sorted(spots, reverse=True)[:6]:
+        ax, ay = max(0, x - 44), max(0, y - 48)
+        here = red[ay:y + 48, ax:x + 44]
+        for s in SIZES:
+            mark = cv2.resize(_skull, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+            h, w = mark.shape
+            if h > here.shape[0] or w > here.shape[1]:
+                continue
+            _, fit, _, (u, v) = cv2.minMaxLoc(cv2.matchTemplate(here, mark, cv2.TM_CCOEFF_NORMED))
+            if fit < LEAST or best and fit <= best[0]:
+                continue
+            # the forehead is white: the red numbers and a red coat have nothing white there
+            white = pale[ay + v + int(.16 * h):ay + v + int(.36 * h), ax + u + int(.25 * w):ax + u + int(.75 * w)]
+            if white.size and float(np.median(white)) > 165:
+                best = fit, x0 + ax + u + w / 2, y0 + ay + v + h / 2, s
+    return best and best[1:]
+
+
+def chest_buttons(frame):
+    """([(x, y)] of the OPEN buttons from left to right, (x, y) of FINISH) on the page with the chests after a raid, in
+    window fractions, or None: it is not there. FINISH is always there, OPEN only as long as a chest can be opened."""
+    H, W = frame.shape[:2]
+    top = int(.5 * H)
+    gold = cv2.inRange(cv2.cvtColor(frame[top:], cv2.COLOR_BGR2HSV), (12, 70, 130), (32, 255, 255))
+    gold = cv2.morphologyEx(gold, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))      # the letters are dark
+    opens, finish = [], None
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(gold)[2][1:]:
+        if not (.05 < w / W < .16 and 3 < w / h < 9 and area > .8 * w * h):
+            continue
+        cx, cy = (x + w / 2) / W, (top + y + h / 2) / H
+        if abs(cx - .5) < .02 and cy > .85:
+            finish = cx, cy
+        elif abs(cx - .5) > .08 and cy < .88:
+            opens.append((cx, cy))
+    return (sorted(opens), finish) if finish else None

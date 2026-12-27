@@ -71,6 +71,14 @@ SAYS = [(re.compile(p), text, seconds) for p, text, seconds in (
     (r"now in titan form", "In titan form", 2),
     (r"now back on the gear", "Back on the gear", 2),
     (r"Colossal: .*?move (\w+) with", r"Titan skill \1", 2.5),
+    # a raid
+    (r"gear: move (\w+) went off", r"Skill \1", 1.5),
+    (r"titan: move (\w+) went off", r"Titan skill \1", 1.5),
+    (r"boost to the boss", "Boosting to the boss", 2),
+    (r"looking for the skull", "Looking for the boss", 2),
+    (r"in front of the boss|not at the boss", "Transforming", 2),
+    (r"leaving the titan form", "Leaving the titan form", 3),
+    (r"chests: ", "Opening the chests", 3),
     (r"skipping the cutscene", "Skipping the cutscene", 3),
     # between the missions
     (r"mission over", "Mission over", 3),
@@ -93,6 +101,7 @@ SAYS = [(re.compile(p), text, seconds) for p, text, seconds in (
 # what it says when no line of the log is fresh: from what the fight did last (Combat.last_action) ...
 FIGHT = {"hover": "Looking down, waiting", "pull": "Grappling down to the titans", "rise": "Flying up",
          "gather": "Flying across the map", "no_hud": "Waiting for the game", "washed_out": "Blinded, waiting",
+         "chests": "Opening the chests", "skill": "Using a skill",
          "shift": "Transforming", "shifting": "Waiting for the titan form", "titan_wait": "Titan form, waiting",
          "titan_attack": "Titan form, fighting", "aim": "Titan form, walking", "hunt": "Looking for the last titans",
          "search": "Looking for titans", "grabbed": "Grabbed, breaking free", "wait": "Waiting", "wall": "Climbing a wall",
