@@ -14,6 +14,7 @@ PLAYED = log.ROOT / "logs" / "mission.json"
 # in the order of the game
 NAMES = ("NO PERKS", "NO SKILLS", "NO MEMORIES", "NIGHTMARE", "ODDBALL", "INJURY PRONE", "CHRONIC INJURIES", "FOG",
          "GLASS CANNON", "TIME TRIAL", "FATIGUE", "EVOLUTION", "BORING", "SIMPLE", "PRIMITIVE")
+NOT_IN_RAIDS = "NIGHTMARE", "EVOLUTION", "BORING", "SIMPLE", "PRIMITIVE"     # the list of a raid is shorter (2026-12-27)
 TOP, BOTTOM = 631, 1116        # the part of the panel that shows the list (pixels of the 2560x1440 picture)
 LEFT, RIGHT = (782, 796), (867, 881)    # the left and the right edge of the boxes
 BOX = 90                       # height of a box. From one to the next it is 104.5
@@ -23,10 +24,15 @@ NOTCH = 100                    # one notch of the wheel moves the list by this m
 SECONDS, PASSES = 80, 4        # longer or more often than this it does not try
 
 
+def names(cfg):
+    """The modifiers that this kind of mission has."""
+    return tuple(n for n in NAMES if n not in NOT_IN_RAIDS) if cfg["mission"].get("mode") == "RAID" else NAMES
+
+
 def wanted(cfg):
     """The modifiers that should be on, or None = leave them as they are."""
     chosen = cfg["mission"].get("modifiers")
-    return None if chosen is None else {n for n in NAMES if n in chosen}
+    return None if chosen is None else {n for n in names(cfg) if n in chosen}
 
 
 def chosen(cfg):
@@ -51,6 +57,14 @@ def keep_played(what):
         PLAYED.parent.mkdir(exist_ok=True)
         with open(PLAYED, "w", encoding="utf-8") as f:
             json.dump(what, f)
+    except OSError:
+        pass
+
+
+def forget_played():
+    """Another macro was chosen: its first mission is set up by hand, so nothing is known about it."""
+    try:
+        PLAYED.unlink(missing_ok=True)
     except OSError:
         pass
 
@@ -157,8 +171,9 @@ class Modifiers:
 
     def _pass_over(self, want):
         self.passes += 1
-        wrong = [n for n in NAMES if self.seen.get(n, n not in want) != (n in want)]
-        unseen = [n for n in NAMES if n not in self.seen]
+        there = names(self.menu.cfg)
+        wrong = [n for n in there if self.seen.get(n, n not in want) != (n in want)]
+        unseen = [n for n in there if n not in self.seen]
         if self.passes < PASSES and (self.changed or wrong or unseen):
             self._turn(-self.way)
             return False

@@ -1,1 +1,1 @@
-Rejoins after 3 minutes instead of 4 when the thunder spears ran out. Finds far titans in titan form.
+New: Female Titan Raid. Choose it under Fight > Macro. It also opens the chests.

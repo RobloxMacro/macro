@@ -295,7 +295,7 @@ class Chip(Part):
         self.delete("all")
         on = self.on
         self._box(7, ACCENT if on else LINE if self.over else BOX, TEXT if on and self.framed else ACCENT if on else LINE)
-        self.create_text(self.wide // 2, self.high // 2, text=self.text, fill=ON_ACCENT if on else TEXT, font=self.look.font(14, on))
+        self.create_text(self.wide // 2, self.high // 2, text=self.text, fill=DIM if self.off else ON_ACCENT if on else TEXT, font=self.look.font(14, on))
 
 
 class Pick(Part):
