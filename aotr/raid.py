@@ -1,5 +1,5 @@
 """The fight of a raid against big titans, one after the other (Female Titan, recording of 2026-12-27 15:38):
-skip the cutscene -> moves 3 and 4 on the gear -> turn to the red skull that the game draws on the boss -> boost to it ->
+skip the cutscene -> moves 3, 4 and 5 on the gear -> turn to the red skull that the game draws on the boss -> boost to it ->
 1 = titan form -> the moves 1 and 2 whenever they are ready, move 3 only when the boss is down to 60 %, and in between punch as
 fast as it goes. After the next cutscene 4 (out of the titan form) and 1 (into it again), so that its time starts anew. After
 the last boss the two chests: OPEN, OPEN, FINISH. Then the runner presses RETRY like after a mission.
@@ -69,7 +69,7 @@ class Raid(Combat):
         self.puncher.off()
         super().reset()
         c = self.c
-        self._buffs = [str(k) for k in c.get("raid_first_moves", ["3", "4"])]     # still to be pressed on the gear
+        self._buffs = [str(k) for k in c.get("raid_first_moves", ["3", "4", "5"])]     # still to be pressed on the gear
         self.wave = 1
         self.looting = False        # the chests are there: the fight is over
         self._chest = {"clicks": {}, "at": -99.0, "since": None, "finish": 0}
