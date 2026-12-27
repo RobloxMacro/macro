@@ -1,8 +1,11 @@
 """The farm loop: a state machine driven by what is on screen.
 Every screen has a timeout; a stuck screen gets one recovery try (Esc / Back) and counts as a failure.
 After ``max_consecutive_failures`` in a row the macro stops safely instead of guessing."""
+import os
 import threading
 import time
+
+import cv2
 
 from . import capture, log, modifiers, rejoin, retries, rewards, vision
 from .combat import Combat
@@ -124,6 +127,10 @@ class Runner:
                 raise RobloxNotInFront()
             self.cap.layout.note = self.log.info
             self.log.info("Roblox is %dx%d, display scaling %d %%", *self.cap.rect[2:], capture.scaling(hwnd))
+            cores = os.cpu_count() or 4
+            if self.raid:       # the other half is for the game
+                cv2.setNumThreads(max(1, cores // 2))
+            self.log.info("this PC has %d threads, looking at the pictures uses %d", cores, cv2.getNumThreads())
             if not self._measured:
                 self._measured = True
                 speeds = self.cap.speeds()
@@ -146,7 +153,8 @@ class Runner:
             # OCR takes seconds: while fighting, the screen check runs in the background
             # so the fight never waits for it
             screen = vision.end_screen(frame) and "MISSION_END"
-            if not screen and not (self.raid and self.combat.looting):      # the chests are no page to read
+            if not screen and not (self.raid and (self.combat.looting or self.combat.away() < 4)):  # reading is a lot of work, and
+                # neither the chests nor a cutscene or an explosion are a page to read
                 screen = self._identify_background(frame)
         elif vision.end_screen(frame):
             screen = "MISSION_END"

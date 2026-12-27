@@ -18,7 +18,7 @@ from .config import ROOT
 
 SIZES = (9_500_000, 4_500_000)      # Discord takes at least 10 MB per file; said to be too big: once more, smaller
 RUNS, HOURS = 20, 24                # the newest runs, and the pictures of the last day before the newest one
-FIRST = re.compile(r"\d{6}_(fail|offline|screen|raw|regions)")      # pictures of when something went wrong
+FIRST = re.compile(r"\d{6}_(fail|offline|screen|raid|raw|regions)")      # pictures of when something went wrong
 FIRST_MOST = 25                     # the newest ones of these come before all other pictures
 UNREAD, UNREAD_MOST = re.compile(r"\d{6}_reward_amounts"), 10       # then these small ones
 MORE = ("camera.json", "retries.json", "mission.json", "gui_crash.txt")
