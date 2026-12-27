@@ -1,17 +1,31 @@
-# AOTR Macro
+# AOTR Macro: Female Titan Raid
+
+This branch is the page of the **Female Titan Raid** macro for **Attack on Titan Revolution** on Roblox (Windows). For the missions go to [`outskirts-skirmish`](https://github.com/zenexxy/macro/tree/outskirts-skirmish) or [`shiganshina-breach`](https://github.com/zenexxy/macro/tree/shiganshina-breach).
+
+All macros are one program, so the code is the same on every branch, and only this page is different. Updates always come from [`main`](https://github.com/zenexxy/macro).
 
 It only looks at the screen and presses keys and moves the mouse, the way you would. It does not read or change Roblox's memory. Macros can still be against the rules of Roblox or of the game, so you use it at your own risk.
 
-## Branches
+## What it does in the raid
 
-| Branch | What it is for |
+This macro is new and was only tested with a recording and a simulation so far.
+
+1. It skips the cutscene and uses the moves 3 and 4.
+2. It turns to the red skull on the boss, boosts to it and transforms.
+3. In titan form it uses 1 and 2 whenever they are ready, 3 when the boss is down to 60 %, and punches in between.
+4. For the second boss it leaves the titan form (4) and transforms again. The third part it plays without that.
+5. It opens both chests (the second one costs a key), presses FINISH and RETRY and starts over.
+
+To use it: page **Fight**, choose **Female Titan Raid**, and press START where the raid begins.
+
+## Where to find it in the code
+
+| What | Where |
 | --- | --- |
-| [`main`](https://github.com/zenexxy/macro) | The whole macro with all game modes. Download this one; **Check for updates** takes it too. |
-| [`outskirts-skirmish`](https://github.com/zenexxy/macro/tree/outskirts-skirmish) | Outskirts Skirmish: what it does step by step, and where that is in the code. |
-| [`shiganshina-breach`](https://github.com/zenexxy/macro/tree/shiganshina-breach) | Shiganshina Breach: the same for that mode. |
-| [`female-titan-raid`](https://github.com/zenexxy/macro/tree/female-titan-raid) | Female Titan Raid: the same for that mode. |
-
-The modes share the window and the menus, so the code is the same on every branch. You choose the mode in the window, on the page **Fight**.
+| Its settings | `defaults.json`, under `macros`, `Female Titan Raid`, and `raid_...` under `combat` |
+| The whole fight and the chests | `aotr/raid.py` |
+| Health of the boss, the skull, the buttons of the chests | `aotr/boss.py` |
+| The way through the menu | `aotr/menu.py`: `on_raid`, `_choose` |
 
 ## Install (once)
 
@@ -28,7 +42,6 @@ For the desktop, right-click it and make a shortcut. The file itself has to stay
 - In the game: **Hook Assist, Lock On and Nape Assist on**, transformation on slot 1, thunder spears.
 - Leave Roblox full screen or maximised, and don't cover it. Any screen size, shape and Windows display scaling is fine: when it starts, the macro looks how big Roblox is and where the game draws its bars and buttons there. It never changes the Roblox window.
 - Set up the first mission yourself (map, mode, difficulty, modifiers). The macro takes over once you are in the mission. Or turn on **Set up the first mission too** on the page **Mission** and press START in the lobby.
-- **Shiganshina Breach**: just stand where the mission starts. The macro finds the gate in the wall, boosts over it to the titans outside, skips the cutscene and transforms on the roof of the headquarters.
 - **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses 3 and 4, boosts to the red skull on the boss, transforms, uses 1 and 2 whenever they are ready and 3 when the boss is down to 60 %, and punches in between. For the second boss it leaves the titan form (4) and transforms again. At the end it opens both chests (the second one costs a key), then FINISH and RETRY.
 
 ## The window
