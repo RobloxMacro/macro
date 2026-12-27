@@ -106,7 +106,7 @@ FIGHT = {"hover": "Looking down, waiting", "pull": "Grappling down to the titans
          "titan_attack": "Titan form, fighting", "aim": "Titan form, walking", "hunt": "Looking for the last titans",
          "search": "Looking for titans", "grabbed": "Grabbed, breaking free", "wait": "Waiting", "wall": "Climbing a wall",
          "fly": "Flying to the titans", "move": "Flying to the titans", "explore": "Flying to the titans", "launch": "Boosting up",
-         "boost": "Boosting", "backflip": "Backflip", "attack": "Attacking"}
+         "boost": "Boosting", "walk": "Walking forward", "back": "Stepping back", "backflip": "Backflip", "attack": "Attacking"}
 # ... or from the screen it is on (Runner.state)
 SCREEN = {"MISSION_END": "Mission over", "LOADING": "Loading the mission", "MENU": "In the menu", "HEAL": "Healing the injury"}
 LOADS, NO_MISSION = "Waiting for the mission to load", "Waiting for a mission"
