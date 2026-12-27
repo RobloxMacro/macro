@@ -472,13 +472,13 @@
     }
   },
   "combat": {
-    "raid_first_moves": ["3", "4"],
+    "raid_first_moves": ["3", "4", "5"],
     "raid_moves": ["1", "2"],
     "raid_late_move": "3",
     "raid_late_at": 0.6,
     "raid_out_move": "4",
     "raid_transform_again_at": 2,
-    "raid_comment": "Raids: raid_first_moves on the gear at the beginning (the recording also used 5 there), raid_moves in titan form whenever they are ready, raid_late_move only when the boss has at most raid_late_at of his health (1.0 = 100 %) left. At the boss number raid_transform_again_at it leaves the titan form with raid_out_move and transforms again (0 = never).",
+    "raid_comment": "Raids: raid_first_moves on the gear at the beginning, raid_moves in titan form whenever they are ready, raid_late_move only when the boss has at most raid_late_at of his health (1.0 = 100 %) left. At the boss number raid_transform_again_at it leaves the titan form with raid_out_move and transforms again (0 = never).",
     "shift_at_fraction": 0.9,
     "shift_at_comment": "1.0 = transform when the bar is completely full. Works once per mission.",
     "low_health_fraction": 0.3,

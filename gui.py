@@ -945,6 +945,8 @@ class App:
                     if capture.roblox_in_front(cap.hwnd):  # only Roblox, never other windows on top
                         frame = cap.grab()
                         if frame is not None:
+                            if not cap.layout.plain:    # as it really is: the parts put together anew can not be taken apart again
+                                frame = cap.layout.window
                             cv2.imwrite(str(folder / f"{n:04d}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
                             n += 1
                     stop.wait(2.0)
