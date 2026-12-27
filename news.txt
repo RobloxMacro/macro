@@ -1,1 +1,1 @@
-Female Titan Raid: finds the boss much faster, also by the white sign above him, and starts by walking forward and transforming.
+Female Titan Raid: lighter for slower PCs, and it steps back (S) for half a second after transforming.
