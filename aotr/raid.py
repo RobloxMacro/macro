@@ -1,8 +1,10 @@
 """The fight of a raid against big titans, one after the other (Female Titan, recording of 2026-12-27 15:38):
-skip the cutscene -> moves 3, 4 and 5 on the gear -> turn to the red skull that the game draws on the boss -> boost to it ->
-1 = titan form -> the moves 1 and 2 whenever they are ready, move 3 only when the boss is down to 60 %, and in between punch as
-fast as it goes. After the next cutscene 4 (out of the titan form) and 1 (into it again), so that its time starts anew. After
-the last boss the two chests: OPEN, OPEN, FINISH. Then the runner presses RETRY like after a mission.
+skip the cutscene -> moves 3 and 4 on the gear at once -> turn to the red skull that the game draws on the boss -> boost to it
+-> 1 = titan form -> 2 s forward, so that we don't stand on top of him -> move 5 once, the moves 1 and 2 whenever they are ready,
+move 3 only when WE are down to 60 % health (it heals), and in between punch as fast as it goes. After the next cutscene 4 (out
+of the titan form) and 1 (into it again), so that its time starts anew: the game only allows that with 60 % of the shift bar, and
+in titan form the bar runs down by 1 % a second, so everything before it has to be quick. After the last boss the chests: OPEN,
+FINISH. Then the runner presses RETRY like after a mission, and it looks the same when we die.
 It looks at every picture what is there and does not count seconds, so it finds its way again when something goes wrong."""
 import math
 import threading
@@ -17,16 +19,18 @@ from .inputs import RobloxNotInFront
 from .safety import EmergencyStop
 
 KNOWN = .6          # a form has to be seen this long before it is believed: flashes and chests look like bars for a moment
-PRESS_EVERY = .12   # a move is pressed this often until its slot shows the cooldown ...
+QUICK = .2          # ... but only this long when we changed it ourselves
+GONE = .5           # the bars are away this long without a transformation: a cutscene
+PRESS_EVERY = .06   # a move is pressed this often until its slot shows the cooldown ...
 PRESS_FOR = 1.8     # ... but not longer than this (3 s for the transformation, which takes a while to begin)
 CHEST_TRIES = 3     # clicks on the same OPEN
 
 
 class Puncher:
-    """Clicks the left mouse button on its own, so that it stays fast while the pictures are looked at."""
+    """Clicks the left mouse button (or presses another key) on its own, so that it stays fast while the pictures are looked at."""
 
-    def __init__(self, inp, safety, down=.02, up=.025):
-        self.inp, self.safety, self.down, self.up = inp, safety, down, up
+    def __init__(self, inp, safety, down=.02, up=.025, key="mouse_left"):
+        self.inp, self.safety, self.down, self.up, self.key = inp, safety, down, up, key
         self._on = threading.Event()
         self._idle = threading.Event()
         self._idle.set()
@@ -51,7 +55,7 @@ class Puncher:
             self._idle.clear()
             try:
                 while self._on.is_set():
-                    self.inp.tap("mouse_left", hold=self.down)
+                    self.inp.tap(self.key, hold=self.down)
                     self.count += 1
                     time.sleep(self.up)
             except (EmergencyStop, RobloxNotInFront):   # the main thread notices it too and says so
@@ -63,13 +67,22 @@ class Puncher:
 class Raid(Combat):
     def __init__(self, cfg, inp, safety):
         self.puncher = Puncher(inp, safety)
+        self.skipper = Puncher(inp, safety, .025, .03, cfg["keys"].get("skip_cutscene", "e"))
         super().__init__(cfg, inp, safety)
 
     def reset(self):
         self.puncher.off()
+        self.skipper.off()
         super().reset()
         c = self.c
-        self._buffs = [str(k) for k in c.get("raid_first_moves", ["3", "4", "5"])]     # still to be pressed on the gear
+        self._buffs = [str(k) for k in c.get("raid_first_moves", ["3", "4"])]     # still to be pressed on the gear
+        self._buffs_at, self._buffed = None, set()      # since when, and which of them were pressed
+        self._midway = False        # START was pressed in the middle of a raid
+        self._once = []             # moves for once per transformation that are still to be pressed
+        self._once_tries = 0        # how often one of them did not go off
+        self._walk_until = -99.0    # just transformed: forward until then
+        self._weak = 0              # pictures in a row with little health
+        self._gone_at = None        # the bars are away since then
         self.wave = 1
         self.looting = False        # the chests are there: the fight is over
         self._chest = {"clicks": {}, "at": -99.0, "since": None, "finish": 0}
@@ -84,7 +97,7 @@ class Raid(Combat):
         self._press = None          # the move that is being pressed: {key, since, at, tries, gone}
         self._rest = {}             # moves that did not go off: not again before that time
         self._move_done = -99.0     # when the last move went off
-        self._out_due = False       # leave the titan form and transform again (once, after the first boss)
+        self._out_due = None        # leave the titan form and transform again (once, after the first boss): due since then
         self._again = False         # ... we are out of it: transform right here
         self._again_at = -99.0
         self._out_at = None         # when the move that leaves the titan form went off
@@ -99,17 +112,25 @@ class Raid(Combat):
         self.puncher.off()
         super()._stop_moving()
 
-    def skip_cutscene(self, frame):
-        now = time.monotonic()
-        if not vision.skip_prompt(frame):
+    def skip_cutscene(self, frame, blind=False):
+        """Presses E all the time, many times a second, until the bars are there. blind = also before SKIP is on the screen: it
+        only fades in more than a second after the cutscene began."""
+        now, prompt = time.monotonic(), vision.skip_prompt(frame)
+        if not (prompt or blind) or vision.hud_visible(frame):
+            self.skipper.off()
             return
-        if self._fought:
+        if prompt and self._fought:
             self._cutscene = True
-        if now - self._skipped_at > .5:
-            if now - self._skipped_at > 4:
-                self.log.info("skipping the cutscene")
+        if prompt and now - self._skipped_at > 4:
+            self.log.info("skipping the cutscene")
+        if prompt:
             self._skipped_at = now
-            self.inp.tap(self.k.get("skip_cutscene", "e"), hold=.05)
+        self.skipper.on()
+
+    @property
+    def opening(self):
+        """The moves right at the beginning are not done yet: nothing else may come before them."""
+        return bool(self._buffs) and self.form == "gear"
 
     # -- one tick --------------------------------------------------------------
     def _tick(self, frame):
@@ -131,15 +152,25 @@ class Raid(Combat):
         if form is None or not self._fought and health is None:
             self._stop_moving()
             self.safety.progress()
-            self.skip_cutscene(frame)
-            self._press = None
+            self._gone_at = self._gone_at or now
+            away = now - self._gone_at
+            changing = self._shift_at is not None or self._out_at is not None or \
+                self._press is not None and self.form == "gear"     # the explosion hides the bars too
+            if self._fought and not changing and away > GONE:
+                self._cutscene = True
+            # not on the page with the chests, and not in a flash of a moment
+            self.skip_cutscene(frame, self._fought and not changing and away > .1 and self._chest["since"] is None)
+            if away > GONE:
+                self._press = None
             self.safety.sleep(.05)
             return "no_hud"
+        self.skipper.off()
+        self._gone_at = None
         if not self._fought:
             self._fought = True
             self.log.info("the boss has %.0f %% health", 100 * health)
             if health < .97 or form == "titan":     # START in the middle of a raid
-                self._buffs = []
+                self._buffs, self._midway = [], True
         if self._cutscene and health is not None:
             self._next_boss(frame, health)
         return self._as_titan(frame, now) if form == "titan" else self._on_gear(frame, now)
@@ -154,7 +185,7 @@ class Raid(Combat):
             return form
         if self._form_seen is None or self._form_seen[0] != form:
             self._form_seen = form, now
-        if now - self._form_seen[1] < KNOWN:
+        if now - self._form_seen[1] < (KNOWN if self._shift_at is None and self._out_at is None else QUICK):
             return self.form
         self.log.info("now %s", "in titan form" if form == "titan" else "back on the gear")
         self.form, self._form_seen = form, None
@@ -164,10 +195,13 @@ class Raid(Combat):
         self._shifted = self._shifted or form == "titan"
         self._going = None
         if form == "titan":
-            self._shift_at, self._again = None, False
+            if self._shift_at is not None:
+                self._walk_until = now + self.c.get("raid_walk_seconds", 2)
+            self._shift_at, self._again, self._weak = None, False, 0
+            self._once, self._once_tries = [str(k) for k in self.c.get("raid_once_moves", ["5"])], 0
         else:
             self._again, self._again_at = self._out_at is not None, now
-            self._out_at, self._out_due = None, False
+            self._out_at = self._out_due = None
         return form
 
     def _next_boss(self, frame, health):
@@ -180,8 +214,9 @@ class Raid(Combat):
         log.save_frame(frame, "raid_part%d" % self.wave, ext="jpg", keep=6)
         if not self.c.get("raid_transform_again_at", 2) or self.form != "titan":
             return
-        name = self._name(frame)    # the second boss, also when START was pressed in the middle of the raid
-        self._out_due = self.wave == self.c["raid_transform_again_at"] if name is None else name == "ATTACK"
+        name = self._name(frame) if self._midway else None      # reading takes a second that the shift bar does not have
+        if self.wave == self.c["raid_transform_again_at"] if name is None else name == "ATTACK":
+            self._out_due = time.monotonic()
 
     def _name(self, frame):
         """FEMALE or ATTACK (Eren, the second boss): whose bar it is, or None = not readable."""
@@ -212,36 +247,38 @@ class Raid(Combat):
             if p["gone"] >= 2:
                 self._press, self._move_done = None, now
                 self._shots["skills"] += 1
-                self.log.info("%s: move %s went off (pressed %d times), the boss has %s", "titan" if self.form == "titan" else "gear",
-                              p["key"], p["tries"], "?" if self._boss[0] is None else "%.0f %%" % (100 * self._boss[0]))
+                self.log.info("%s: move %s went off (pressed %d times), the boss has %s, we have %s", "titan" if self.form == "titan" else "gear",
+                              p["key"], p["tries"], *("?" if v is None else "%.0f %%" % (100 * v) for v in (self._boss[0], self.last_hud.get("health"))))
                 return p["key"]
             return "on"
         if now - p["since"] > (3 if p["key"] == self.k["shift_skill"] and self.form == "gear" else PRESS_FOR):
             self._press, self._rest[p["key"]] = None, now + 2
             self.log.info("  move %s does not go off", p["key"])
+            if p["key"] in self._once:
+                self._once_tries += 1
+                if self._once_tries >= 3:       # something is wrong with it, and nobody punches meanwhile
+                    self._once.remove(p["key"])
+                    self._once_tries = 0
             return ""
         if now - p["at"] >= PRESS_EVERY:
             p["at"], p["tries"] = now, p["tries"] + 1
-            self.inp.tap(p["key"], hold=.04)
+            self.inp.tap(p["key"], hold=.03)
         return "on"
 
     def _begin(self, key, now):
         self.puncher.off()
         self._press = {"key": key, "since": now, "at": -99.0, "tries": 0, "gone": 0}
 
-    def _left(self, now):
-        return self._boss[0] if now - self._boss[1] < 3 else None
-
-    def _next_move(self, frame, now):
-        """Which move of the titan form is due, or None."""
+    def _next_move(self, frame, now, near=True):
+        """Which move of the titan form is due, or None. The first two kinds don't need the boss right in front of us."""
         if now - self._move_done < self.c.get("raid_move_gap", .8):
             return None
-        for key in self.c.get("raid_moves", ["1", "2"]):
-            if self._ready(frame, str(key)):
-                return str(key)
-        late, left = str(self.c.get("raid_late_move", "3")), self._left(now)
-        if late and left is not None and left <= self.c.get("raid_late_at", .6) and self._ready(frame, late):
+        late = str(self.c.get("raid_late_move", "3"))
+        if late and self._weak >= 3 and self._ready(frame, late):
             return late
+        for key in self._once + ([str(k) for k in self.c.get("raid_moves", ["1", "2"])] if near else []):
+            if self._ready(frame, key):
+                return key
         return None
 
     # -- the skull ---------------------------------------------------------------
@@ -317,6 +354,22 @@ class Raid(Combat):
         return "search"
 
     # -- on the gear -----------------------------------------------------------------
+    def _first_moves(self, frame, now):
+        """All of them again and again, the first one that the game takes goes first. Done when each is on cooldown."""
+        self._buffs_at = self._buffs_at or now
+        for key in list(self._buffs):
+            if vision.skill_ready(frame, self.cfg, int(key)):
+                if now - self._buffs_at < self.c.get("raid_first_seconds", 5):
+                    self.inp.tap(key, hold=.025)
+                    self._buffed.add(key)
+                    continue
+                self.log.info("  move %s does not go off", key)
+            elif key in self._buffed:
+                self.log.info("gear: move %s went off, %.1f s after the start", key, now - self._buffs_at)
+                self._shots["skills"] += 1
+            self._buffs.remove(key)
+            self._move_done = now
+
     def _on_gear(self, frame, now):
         self.puncher.off()
         shift = self.k["shift_skill"]
@@ -336,12 +389,7 @@ class Raid(Combat):
             self.log.info("no titan form after %.0f s -> once more", now - self._shift_at)
             self._shift_at = None
         if self._buffs:
-            if now - self._move_done < self.c.get("raid_first_gap", 1.6):
-                self.safety.sleep(.03)
-                return "skill"
-            key = self._buffs.pop(0)
-            if self._ready(frame, key):
-                self._begin(key, now)
+            self._first_moves(frame, now)
             return "skill"
         if self._again:     # just out of the titan form: into it again right here
             if self._ready(frame, shift):
@@ -389,14 +437,19 @@ class Raid(Combat):
     def _as_titan(self, frame, now):
         c = self.c
         out = str(c.get("raid_out_move", "4"))
+        health = self.last_hud.get("health")
+        self._weak = self._weak + 1 if health is not None and health <= c.get("raid_late_at", .6) else 0
         said = self._pressing(frame, now)
+        walking = now < self._walk_until
         if said == "on":
-            there = self._look(frame, now)
+            there = None if walking else self._look(frame, now)
             if there:
                 self._face(frame, there[0], there[1], .6, 5, tilt=False)
             return "titan_attack"
+        if said in self._once:
+            self._once.remove(said)
         if said == out and self._out_due:
-            self._out_due, self._out_at = False, now
+            self._out_due, self._out_at = None, now
             self.log.info("leaving the titan form, to transform again")
         if self._out_at is not None:
             if now - self._out_at < 6:
@@ -405,9 +458,29 @@ class Raid(Combat):
                 return "shifting"
             self.log.info("  still a titan -> going on like this")
             self._out_at = None
-        if self._out_due and self._ready(frame, out):
-            self._begin(out, now)
-            return "titan_attack"
+        if self._out_due:
+            bar, least = self.last_hud.get("shift"), c.get("raid_again_least", .6)
+            if bar is not None and bar >= least:
+                if self._ready(frame, out):
+                    self._walk_until = -99.0
+                    self._begin(out, now)
+                    return "titan_attack"
+                if now - self._out_due > 8:
+                    self._out_due = None
+            elif now - self._out_due > 1:       # the bars may still fade in
+                self.log.info("the shift bar has %s, transforming again needs %.0f %% -> staying a titan",
+                              "?" if bar is None else "%.0f %%" % (100 * bar), 100 * least)
+                self._out_due = None
+        if walking:     # not on top of him: just forward, only turning to him when he is still far away
+            self.puncher.off()
+            there = self._look(frame, now)
+            if there and there[2] < c.get("raid_reach_titan", .6):
+                self._face(frame, there[0], there[1], .6, 5, tilt=False)
+            self._walk()
+            key = self._next_move(frame, now, near=False)
+            if key:
+                self._begin(key, now)
+            return "walk"
 
         there = self._look(frame, now)
         if there is None and now - self._skull_at > 1.0:
@@ -426,7 +499,7 @@ class Raid(Combat):
             self.inp.up(self.k["forward"])
         if size >= c.get("raid_reach_titan", .6):
             near = size >= c.get("raid_close_titan", .68) or now - self._hit_at < 1.5
-            key = self._next_move(frame, now) if near else None
+            key = self._next_move(frame, now, near)
             if key:
                 self._begin(key, now)
                 return "titan_attack"
@@ -437,7 +510,8 @@ class Raid(Combat):
 
     # -- the chests ------------------------------------------------------------------
     def _chests(self, frame, now):
-        """After the last boss: OPEN both, wait for what is inside, FINISH. True = we are at the chests."""
+        """After the last boss: OPEN, wait for what is inside, FINISH. The chest on the right costs a key, so it is only opened
+        when that is wanted. True = we are at the chests."""
         seen, s = boss.chest_buttons(frame), self._chest
         if seen is None:
             s["since"] = None
@@ -450,6 +524,7 @@ class Raid(Combat):
             if now - s["since"] < .3:       # not in a flash that only looks like it
                 return False
             self.looting = True
+            self.skipper.off()
             self._stop_moving()
             self.log.info("the raid is over: opening the chests")
             log.save_frame(frame, "raid_chests", ext="jpg", keep=6)
@@ -460,6 +535,8 @@ class Raid(Combat):
             return True
         for x, y in opens:
             side = "left" if x < .5 else "right"
+            if side == "right" and not self.c.get("raid_key_chest", True):
+                continue
             if s["clicks"].get(side, 0) < CHEST_TRIES:
                 s["clicks"][side] = s["clicks"].get(side, 0) + 1
                 self._click("OPEN, the chest on the %s" % side, (x, y))
