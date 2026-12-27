@@ -1,1 +1,1 @@
-Female Titan Raid: lighter for slower PCs, and it steps back (S) for half a second after transforming.
+Start in the lobby fixed: it also works when PLAY is grey, and when the game does not let a modifier be switched off.
