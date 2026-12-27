@@ -10,7 +10,10 @@ EDGES = (114, 147)                  # the golden lines above and below it
 SKY, FLOOR = 150, 1170              # between the bar of the boss and our own slots
 SIZES = (.5, .56, .63, .71, .8, .9, 1.0, 1.12)      # the skull is drawn bigger the closer he is
 LEAST = .62                         # how alike a skull has to be
+MARKS = (24, 29, 35, 42, 50, 60, 72, 86, 103, 120)      # width of the white diamond above the boss
+MARK_LEAST = .62
 _skull = None
+_marks = None
 
 
 def health(frame):
@@ -82,6 +85,38 @@ def _skull_in(part, x0, y0):
             white = pale[ay + v + int(.16 * h):ay + v + int(.36 * h), ax + u + int(.25 * w):ax + u + int(.75 * w)]
             if white.size and float(np.median(white)) > 165:
                 best = fit, x0 + ax + u + w / 2, y0 + ay + v + h / 2, s
+    return best and best[1:]
+
+
+def _mark(width):
+    """The sign as the game draws it: a diamond with a hole and an arrow down below it, both flat white."""
+    k, fine = width / 80, 8
+    img = np.zeros((int(142 * k) * fine, int(96 * k) * fine), np.uint8)
+    for points, colour in (([(48, 8), (88, 50), (48, 92), (8, 50)], 255), ([(48, 29), (68, 50), (48, 71), (28, 50)], 0),
+                           ([(9, 96), (19, 86), (48, 115), (77, 86), (87, 96), (48, 134)], 255)):
+        cv2.fillPoly(img, [(np.array(points) * k * fine).astype(np.int32)], colour)
+    return cv2.resize(img, (int(96 * k), int(142 * k)), interpolation=cv2.INTER_AREA)
+
+
+def marker(frame):
+    """(x, y, width) of the white diamond that floats above the boss, in window fractions and pixels, or None. It is seen
+    from further away than the skull, and when the skull is behind our own bars."""
+    global _marks
+    if _marks is None:      # the big ones are looked for in a quarter of the size, which is faster
+        _marks = [(w, 2 if w < 50 else 4, _mark(w / (2 if w < 50 else 4))) for w in MARKS]
+    H, W = frame.shape[:2]
+    top, bottom = SKY, 1000
+    part = cv2.resize(frame[top:bottom], None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    pale = cv2.min(cv2.min(part[..., 0], part[..., 1]), part[..., 2])
+    # only what is a bit brighter than right next to it, and all of that alike: in the fog the sign is hardly brighter
+    thin = cv2.min(cv2.morphologyEx(pale, cv2.MORPH_TOPHAT, np.ones((13, 13), np.uint8)), 14)
+    thin[:130, 1000:] = 0       # OBJECTIVES
+    views = {2: thin, 4: cv2.resize(thin, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)}
+    best = None
+    for width, by, mark in _marks:
+        _, fit, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(views[by], mark, cv2.TM_CCOEFF_NORMED))
+        if fit >= MARK_LEAST and (best is None or fit > best[0]):
+            best = fit, (x + mark.shape[1] / 2) * by / W, (top + (y + .35 * mark.shape[0]) * by) / H, width
     return best and best[1:]
 
 

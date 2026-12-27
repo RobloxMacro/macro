@@ -405,7 +405,7 @@ class Runner:
             return "loading"
         if self._calibrate_next and vision.player_form(frame, self.cfg) == "gear" and not (self.raid and self.combat.opening):
             self._calibrate_next = False
-            self.start.prepare(self._fresh)
+            (self.start.prepare_raid if self.raid else self.start.prepare)(self._fresh)
             self.combat.faced = self.start.faced
             return "calibrate"
         if self._too_long(frame):

@@ -53,6 +53,23 @@ class Start:
         if frame is not None:
             log.save_frame(frame, "start", ext="jpg", keep=30)
 
+    def prepare_raid(self, fresh):
+        """The same for a raid, but quick: he is waiting, and the fog hides what the careful measurement needs (2026-12-27
+        16:49: 13 s for nothing). So the value from last time is used when there is one."""
+        self.faced = False
+        self._locked = self._shift_lock(fresh)
+        self._zoom_out()
+        quick, known = self._quick(), self._known()
+        if quick and apart(quick, known) > 1.15:
+            quick = self.twice(quick)
+        elif quick:
+            quick = known
+        if quick or self._sure:
+            self.c["mouse_units_per_pixel"], self.c["mouse_units_per_pixel_y"] = quick or known
+            self.log.info("camera: %.3f / %.3f mouse units per pixel", *(quick or known))
+        else:
+            self._measure()
+
     # -- 1. shift lock ---------------------------------------------------------
     def _follows(self):
         """Does the camera turn with the mouse? True = shift lock is on."""
