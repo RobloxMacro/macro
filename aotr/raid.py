@@ -1,5 +1,5 @@
 """The fight of a raid against big titans, one after the other (Female Titan, recording of 2026-12-27 15:38):
-skip the cutscene -> moves 3 and 4 on the gear at once -> 3 s forward, wherever the boss is -> 1 = titan form -> 1 s forward, so that we don't stand on top of him -> move 5 once, the moves 1 and 2 whenever they are ready,
+skip the cutscene -> moves 3 and 4 on the gear at once -> 3 s forward, wherever the boss is -> 1 = titan form -> half a second back, so that we don't stand on top of him -> move 5 once, the moves 1 and 2 whenever they are ready,
 move 3 only when WE are down to 60 % health (it heals), and in between punch as fast as it goes. After the next cutscene 4 (out
 of the titan form) and 1 (into it again), so that its time starts anew: the game only allows that with 60 % of the shift bar, and
 in titan form the bar runs down by 1 % a second, so everything before it has to be quick. After the last boss the chests: OPEN,
@@ -81,7 +81,8 @@ class Raid(Combat):
         self._midway = False        # START was pressed in the middle of a raid
         self._once = []             # moves for once per transformation that are still to be pressed
         self._once_tries = 0        # how often one of them did not go off
-        self._walk_until = -99.0    # just transformed: forward until then
+        self._back = None           # just transformed: S is held since then
+        self._tick_at, self._pace = None, .1    # when the last tick was, and how long one takes (a slow PC: .3 s and more)
         self._weak = 0              # pictures in a row with little health
         self._gone_at = None        # the bars are away since then
         self.wave = 1
@@ -113,8 +114,14 @@ class Raid(Combat):
         self._stubborn = 0          # turns in a row that did nothing
         self._lock_at = -99.0
 
+    def away(self):
+        """How many seconds the bars are gone: a cutscene, an explosion, or we are not in the raid any more."""
+        return time.monotonic() - self._gone_at if self._gone_at else 0
+
     def _stop_moving(self):
         self.puncher.off()
+        if self.k["back_swerve"] in self.inp.held:
+            self.inp.up(self.k["back_swerve"])
         super()._stop_moving()
 
     def skip_cutscene(self, frame, blind=False):
@@ -140,6 +147,9 @@ class Raid(Combat):
     # -- one tick --------------------------------------------------------------
     def _tick(self, frame):
         now = time.monotonic()
+        if self._tick_at:
+            self._pace += .1 * (min(1.0, now - self._tick_at) - self._pace)
+        self._tick_at = now
         self.last_hud = hud = self.read_hud(frame)
         self.last_titans = 0
         health = boss.health(frame)
@@ -201,7 +211,7 @@ class Raid(Combat):
         self._going = None
         if form == "titan":
             if self._shift_at is not None:
-                self._walk_until = now + self.c.get("raid_walk_seconds", 1)
+                self._back = now
             self._shift_at, self._again, self._weak = None, False, 0
             self._once, self._once_tries = [str(k) for k in self.c.get("raid_once_moves", ["5"])], 0
         else:
@@ -294,7 +304,7 @@ class Raid(Combat):
         near = self._skull[:2] if self._skull and self._sign == "skull" and now - self._skull_at < .5 else None
         found, sign = boss.skull(frame, near), "skull"
         if found is None:
-            found, sign = boss.marker(frame), "marker"
+            found, sign = boss.marker(frame, self._scan is not None or not self._skull or self._skull[2] < .75), "marker"
             if found is None:
                 return None
             x, y, width = found
@@ -347,12 +357,16 @@ class Raid(Combat):
             log.save_frame(frame, "raid_lost", ext="jpg", keep=12)
             self._stubborn = 0
             self.log.info("looking for the skull of the boss")
-        if now - s["at"] < .1:
+        waited = now - s["at"]
+        if waited < .1:
             return "search"
         # the upper half of the picture, without our own character and the bars: did the last turn change it?
         view = cv2.GaussianBlur(cv2.resize(frame[170:700:4, 128:2040:4], (120, 34), interpolation=cv2.INTER_AREA), (3, 3), 0)
         if s["view"] is not None:
-            self._stubborn = self._stubborn + 1 if float(cv2.absdiff(view, s["view"]).mean()) < 4 else 0
+            same = float(cv2.absdiff(view, s["view"]).mean()) < 4
+            if same and waited < .35:       # on a slow PC the game has not turned yet: this is still the old picture
+                return "search"
+            self._stubborn = self._stubborn + 1 if same else 0
             self._not_following(6, now)
         s["view"] = view
         step = s["step"] % (3 * RING)
@@ -479,10 +493,21 @@ class Raid(Combat):
         out = str(c.get("raid_out_move", "4"))
         health = self.last_hud.get("health")
         self._weak = self._weak + 1 if health is not None and health <= c.get("raid_late_at", .6) else 0
+        if self._back is not None:      # not on top of him: first a bit away, and nothing else
+            if self.k["back_swerve"] not in self.inp.held:
+                self.inp.down(self.k["back_swerve"])
+                self._back = time.monotonic()
+            left = self._back + self.c.get("raid_back_seconds", .5) - time.monotonic()
+            if left > self._pace:
+                self.safety.sleep(.02)
+                return "back"
+            self.safety.sleep(max(0, left))     # the next picture would be too late to let go in time
+            self._back = None
+            self._stop_moving()
+            now = time.monotonic()
         said = self._pressing(frame, now)
-        walking = now < self._walk_until
         if said == "on":
-            there = None if walking else self._look(frame, now)
+            there = self._look(frame, now)
             if there:
                 self._face(frame, there[0], there[1], .6, 5, tilt=False)
             return "titan_attack"
@@ -502,7 +527,6 @@ class Raid(Combat):
             bar, least = self.last_hud.get("shift"), c.get("raid_again_least", .6)
             if bar is not None and bar >= least:
                 if self._ready(frame, out):
-                    self._walk_until = -99.0
                     self._begin(out, now)
                     return "titan_attack"
                 if now - self._out_due > 8:
@@ -511,23 +535,13 @@ class Raid(Combat):
                 self.log.info("the shift bar has %s, transforming again needs %.0f %% -> staying a titan",
                               "?" if bar is None else "%.0f %%" % (100 * bar), 100 * least)
                 self._out_due = None
-        if walking:     # not on top of him: just forward, only turning to him when he is still far away
-            self.puncher.off()
-            there = self._look(frame, now)
-            if there and there[2] < c.get("raid_reach_titan", .6):
-                self._face(frame, there[0], there[1], .6, 5, tilt=False)
-            self._walk()
-            key = self._next_move(frame, now, near=False)
-            if key:
-                self._begin(key, now)
-            return "walk"
-
         there = self._look(frame, now)
         if there is None and now < self._ahead_until and self._skull_at < self._ahead_until - AHEAD:
             self.puncher.off()
             self._walk()
             return "walk"
-        if there is None and now - self._skull_at > .7:
+        # he is hidden for a moment again and again. Two or three pictures without him, however slow they come
+        if there is None and now - self._skull_at > max(1.0, 3 * self._pace):
             return self._search(frame, now)
         if there:
             x, y, size = there
