@@ -1,6 +1,5 @@
 """The fight of a raid against big titans, one after the other (Female Titan, recording of 2026-12-27 15:38):
-skip the cutscene -> moves 3 and 4 on the gear at once -> turn to the red skull that the game draws on the boss -> boost to it
--> 1 = titan form -> 2 s forward, so that we don't stand on top of him -> move 5 once, the moves 1 and 2 whenever they are ready,
+skip the cutscene -> moves 3 and 4 on the gear at once -> 3 s forward, wherever the boss is -> 1 = titan form -> 1 s forward, so that we don't stand on top of him -> move 5 once, the moves 1 and 2 whenever they are ready,
 move 3 only when WE are down to 60 % health (it heals), and in between punch as fast as it goes. After the next cutscene 4 (out
 of the titan form) and 1 (into it again), so that its time starts anew: the game only allows that with 60 % of the shift bar, and
 in titan form the bar runs down by 1 % a second, so everything before it has to be quick. After the last boss the chests: OPEN,
@@ -19,6 +18,8 @@ from .inputs import RobloxNotInFront
 from .safety import EmergencyStop
 
 KNOWN = .6          # a form has to be seen this long before it is believed: flashes and chests look like bars for a moment
+AHEAD = .8          # after a cutscene the boss stands in front of us: this long only forward before looking around
+RING = 5            # looks for one time all around (the picture is about 100 degrees wide)
 QUICK = .2          # ... but only this long when we changed it ourselves
 GONE = .5           # the bars are away this long without a transformation: a cutscene
 PRESS_EVERY = .06   # a move is pressed this often until its slot shows the cooldown ...
@@ -92,6 +93,10 @@ class Raid(Combat):
         self._cutscene = False      # a cutscene is running or was just skipped
         self._form_seen = None      # another form than the believed one: (which, since when)
         self._skull = None          # (x, y, size) of the last picture it was on
+        self._sign = None           # what told where he is: "skull" or "marker"
+        self._ahead_until = -99.0   # just after a cutscene: he is in front of us
+        self._advance_at = None     # forward since then, before the first transformation
+        self._advanced = False      # ... that is done
         self._skull_at = -99.0
         self._scan = None           # looking around for it: {step, at}
         self._press = None          # the move that is being pressed: {key, since, at, tries, gone}
@@ -196,7 +201,7 @@ class Raid(Combat):
         self._going = None
         if form == "titan":
             if self._shift_at is not None:
-                self._walk_until = now + self.c.get("raid_walk_seconds", 2)
+                self._walk_until = now + self.c.get("raid_walk_seconds", 1)
             self._shift_at, self._again, self._weak = None, False, 0
             self._once, self._once_tries = [str(k) for k in self.c.get("raid_once_moves", ["5"])], 0
         else:
@@ -208,6 +213,7 @@ class Raid(Combat):
         """The bars are back after a cutscene."""
         self._cutscene = False
         self.wave += 1
+        self._ahead_until = time.monotonic() + AHEAD
         self._scan = self._last_turn = self._press = None
         self._pitch = 0.0
         self.log.info("next part of the raid (%d), the boss has %.0f %% health", self.wave, 100 * health)
@@ -283,11 +289,21 @@ class Raid(Combat):
 
     # -- the skull ---------------------------------------------------------------
     def _look(self, frame, now):
-        """The skull on this picture, else None. Also checks that the camera followed the last turn."""
-        near = self._skull[:2] if self._skull and now - self._skull_at < .5 else None
-        found = boss.skull(frame, near)
+        """(x, y, size) of the boss on this picture, else None: his skull, or the white diamond above him when the skull is
+        hidden (behind our own bars, his arm, a flash). Also checks that the camera followed the last turn."""
+        near = self._skull[:2] if self._skull and self._sign == "skull" and now - self._skull_at < .5 else None
+        found, sign = boss.skull(frame, near), "skull"
         if found is None:
-            return None
+            found, sign = boss.marker(frame), "marker"
+            if found is None:
+                return None
+            x, y, width = found
+            # as big as the skull would be. He is below the diamond: when that is low, he is below the picture
+            found = x, .5 if y < .55 else .9, min(1.0, .45 + .0045 * width)
+        if sign != self._sign:
+            self._sign, self._last_turn = sign, None
+        if self._scan:
+            self.log.info("  found the boss by the %s after %.1f s", sign, now - self._scan["since"])
         if self._last_turn:
             before, turned = self._last_turn
             moved = (before - found[0]) * frame.shape[1]
@@ -320,16 +336,18 @@ class Raid(Combat):
         return off
 
     def _search(self, frame, now):
-        """The skull is not on the screen: look all around, first a bit down, then further down, then level."""
+        """The boss is not on the screen: look all around, first a bit down, then further down, then level. To the side first
+        where he was last."""
         s = self._scan
         if s is None:
             self.puncher.off()
             self._stop_moving()
             self._last_turn = None
-            s = self._scan = {"step": 0, "at": -99.0, "view": None}
+            s = self._scan = {"step": 0, "at": -99.0, "view": None, "since": now, "side": 1 if self._skull and self._skull[0] > .5 else -1}
+            log.save_frame(frame, "raid_lost", ext="jpg", keep=12)
             self._stubborn = 0
             self.log.info("looking for the skull of the boss")
-        if now - s["at"] < .15:
+        if now - s["at"] < .1:
             return "search"
         # the upper half of the picture, without our own character and the bars: did the last turn change it?
         view = cv2.GaussianBlur(cv2.resize(frame[170:700:4, 128:2040:4], (120, 34), interpolation=cv2.INTER_AREA), (3, 3), 0)
@@ -337,18 +355,15 @@ class Raid(Combat):
             self._stubborn = self._stubborn + 1 if float(cv2.absdiff(view, s["view"]).mean()) < 4 else 0
             self._not_following(6, now)
         s["view"] = view
-        step, tilt = s["step"] % 21, 0
-        if step % 7 == 0:       # a new height
-            if step == 0:
-                tilt = 18
-            else:
-                self._camera_down()
-                tilt = -45 if step == 7 else -75
-            self._turn(0, math.radians(tilt))
+        step = s["step"] % (3 * RING)
+        if step % RING == 0:    # a new height, counted from as far down as it goes: after a fight nobody knows where we look
+            self._camera_down()
+            self.safety.sleep(.04)      # the game has to see both turns, not only their sum
+            self._turn(0, math.radians((22, 50, 0)[step // RING]) - self._pitch)
         else:
-            self._turn(math.radians(-52), 0)    # to the left first: that is where the first boss stands
+            self._turn(math.radians(s["side"] * 360 / RING), 0)
         s["step"], s["at"] = s["step"] + 1, time.monotonic()
-        if s["step"] == 21:
+        if s["step"] == 3 * RING:
             log.save_frame(frame, "raid_no_skull", ext="jpg", keep=10)
             self.log.info("  no skull anywhere, looking around once more")
         return "search"
@@ -400,9 +415,34 @@ class Raid(Combat):
                 return "shift"
         return self._to_the_boss(frame, now)
 
+    def _advance(self, frame, now):
+        """The first transformation: forward for a while and then right there. The boss comes to us, and looking for him in the
+        fog took longer than that. False = that is over."""
+        if self._midway or self._shifted or not self.c.get("raid_start_seconds", 3):
+            self._advanced = True
+            return False
+        if self._advance_at is None:
+            self._advance_at = now
+            self.log.info("forward, then transforming")
+        gone = now - self._advance_at
+        if gone < self.c.get("raid_start_seconds", 3):
+            self._walk()
+            self.safety.sleep(.02)
+            return True
+        if self._ready(frame, self.k["shift_skill"]):
+            self._stop_moving()
+            self.log.info("transforming, %.1f s forward", gone)
+            self._advanced = True
+            self._begin(self.k["shift_skill"], now)
+            return True
+        self._advanced = gone > self.c.get("raid_start_seconds", 3) + 3    # the slot is not free: to the boss meanwhile
+        return not self._advanced
+
     def _to_the_boss(self, frame, now):
         """Look at the skull, boost there, and transform right in front of him."""
         c, shift = self.c, self.k["shift_skill"]
+        if not self._advanced and self._advance(frame, now):
+            return "walk"
         self._going = self._going or now
         late = now - self._going > c.get("raid_reach_seconds", 14)
         there = self._look(frame, now)
@@ -483,7 +523,11 @@ class Raid(Combat):
             return "walk"
 
         there = self._look(frame, now)
-        if there is None and now - self._skull_at > 1.0:
+        if there is None and now < self._ahead_until and self._skull_at < self._ahead_until - AHEAD:
+            self.puncher.off()
+            self._walk()
+            return "walk"
+        if there is None and now - self._skull_at > .7:
             return self._search(frame, now)
         if there:
             x, y, size = there
