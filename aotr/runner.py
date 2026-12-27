@@ -47,6 +47,7 @@ class Runner:
         self._calibrate_next = cfg["combat"].get("auto_calibrate", True)
         self._new_mission = True    # wait until it is completely loaded before doing anything
         self._fresh = False         # this mission was loaded while we watched: we stand on the start platform
+        self._reset_at = None       # the fight was reset for the loading screen that came then
         self._loaded_since = None   # everything of the HUD is there since then
         self._reloading = None      # RETRY was pressed: when. Until the new mission is there only its HUD matters
         self._counted_end = None
@@ -136,7 +137,7 @@ class Runner:
         if self.state != "MENU" and self.offline.check(frame):
             self._lost(frame)
         if self.raid and self.state not in ("IN_MISSION", "MISSION_END", "HEAL") and (self.state != "MENU" or self.menu.started):
-            self.combat.skip_cutscene(frame)    # a raid begins with one, before any bars are there
+            self.combat.skip_cutscene(frame, self.state == "LOADING")    # a raid begins with one, before any bars are there
         if self.state == "MENU":
             return self._through_menu(frame)
         if self.state == "HEAL":
@@ -351,6 +352,8 @@ class Runner:
         self.log.info("screen: %s -> %s", self.state, state)
         self.state, self.state_since, self._outside = state, time.monotonic(), []
         self.cap.fight = state == "IN_MISSION"
+        if self.raid and state not in ("IN_MISSION", "LOADING", "UNKNOWN"):
+            self.combat.skipper.off()
         self.safety.progress()
 
     def _fail(self, frame, why):
@@ -386,19 +389,21 @@ class Runner:
         return True
 
     def on_loading(self, frame):
-        self.combat.reset()
+        if self._reset_at != self.state_since:      # once: it also lets go of the key that skips the cutscene
+            self._reset_at = self.state_since
+            self.combat.reset()
         self._calibrate_next = self.cfg["combat"].get("auto_calibrate", True)
         self._new_mission, self._loaded_since = True, None
         if self._reloading is None and not self.cfg["mission"].get("auto_menus", False):
             self._reloading = time.monotonic()
-        self.safety.sleep(.3)
+        self.safety.sleep(.05 if self.raid else .3)
 
     # --- mission -------------------------------------------------------------------
     def on_in_mission(self, frame):
         self._ok()
         if self._new_mission and not self._loaded(frame):
             return "loading"
-        if self._calibrate_next and vision.player_form(frame, self.cfg) == "gear":
+        if self._calibrate_next and vision.player_form(frame, self.cfg) == "gear" and not (self.raid and self.combat.opening):
             self._calibrate_next = False
             self.start.prepare(self._fresh)
             self.combat.faced = self.start.faced
@@ -428,7 +433,7 @@ class Runner:
         self._loaded_since = (self._loaded_since or now) if there else None
         need = self.cfg["mission"].get("loaded_seconds", 2.0) if reloading else .5
         if self.raid:       # the cutscene is over, so everything is there already
-            need = min(need, .8)
+            need = .1
         if there and now - self._loaded_since >= need or now - self.state_since > 20:
             if reloading:
                 self.log.info("the new mission is loaded -> starting run %d", self.runs + 1)
@@ -436,10 +441,12 @@ class Runner:
             self._new_mission, self._ended, self._reloading, self._loaded_since = False, False, None, None
             self._mission_since = now
             return True
-        if not there:
+        if self.raid:
+            self.combat.skip_cutscene(frame, reloading and not there)
+        elif not there:
             self.combat.skip_cutscene(frame)
         self.safety.progress()
-        self.safety.sleep(0.1)
+        self.safety.sleep(.03 if self.raid else .1)
         return False
 
     def _mission_report(self, frame, action):
