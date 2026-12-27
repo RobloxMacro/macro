@@ -111,6 +111,8 @@ class Modifiers:
 
     def begin(self):
         """A new room."""
+        self.fixed = set()          # the game does not let us switch these
+        self.last = None            # the one that was clicked last, and whether another one was switched before it
         self.done = False           # the list is as wanted, or it can't be done
         self.opened = 0             # how often MODIFIERS was clicked in this room
         self.since = None
@@ -141,13 +143,21 @@ class Modifiers:
             if name is None:
                 continue
             self.seen[name] = on
-            if on != (name in want) and self.clicked.get(name, 0) < 2:
+            if on != (name in want) and name not in self.fixed and self.clicked.get(name, 0) < 2:
                 self.clicked[name] = self.clicked.get(name, 0) + 1
+                self.last = name, self.changed
                 self.changed, self.before = True, None
                 menu._click("modifier %s %s" % (name, "off" if on else "on"), (CLICK_X, (y + BOX / 2) / frame.shape[0]), .5)
                 return False
         self._wheel({name: y for name, y, _ in found if name})
         return self._pass_over(want) if self.still >= 2 else False
+
+    def refused(self):
+        """The game says that the one we just clicked can't be switched (Fatigue, 2026-12-27): it stays as it is."""
+        if self.last and self.last[0] not in self.fixed:
+            name, self.changed = self.last
+            self.fixed.add(name)
+            self.menu.log.info("menu: the game does not let us switch %s -> it stays as it is", name)
 
     def _wheel(self, places):
         """Turn the list on by about three rows, so that nothing is skipped. It counts when it does not move any more."""
@@ -172,7 +182,7 @@ class Modifiers:
     def _pass_over(self, want):
         self.passes += 1
         there = names(self.menu.cfg)
-        wrong = [n for n in there if self.seen.get(n, n not in want) != (n in want)]
+        wrong = [n for n in there if n not in self.fixed and self.seen.get(n, n not in want) != (n in want)]
         unseen = [n for n in there if n not in self.seen]
         if self.passes < PASSES and (self.changed or wrong or unseen):
             self._turn(-self.way)

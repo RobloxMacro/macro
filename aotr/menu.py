@@ -25,6 +25,7 @@ OBJECTIVES, CREATE = (.4113, ROW), (.509, ROW)
 LEAVE_ROOM, START, MODE_BACK, MODIFIERS = (.4014, ROW), (.599, ROW), (.4113, ROW), (.5, ROW)
 PLAY, MISSIONS, RAIDS, GEAR_UP = (.873, .853), (.22, .58), (.409, .58), (.045, .077)
 CREATE_RAID = (.4605, ROW)
+QUESTS = (.132, .077)
 TITLE_PLAY, LOBBY_CARD = (.5, .565), (.408, .5)
 REWARDS, REWARDS_ON = (.4113, .566), [.385, .553, .055, .026]  # the switch under REWARDS (luck rates): gold = on
 ARROWS = {-1: (.2595, .4475), 1: (.5635, .4475)}
@@ -138,8 +139,10 @@ class Menu:
             return None
         if self._has(frame, [.14, .32, .73, .065], ["MISSIONS", "RAIDS", "WAVES", "JOIN"], 2):
             return "cards"
-        play = vision.crop(frame, [.81, .82, .125, .07]).max(axis=2)
-        if float(np.percentile(play, 98)) > 190 and self._has(frame, [.79, .80, .165, .11], ["PLAY"], 1):
+        # PLAY can be grey as well (131 instead of 254, 2026-12-27 17:37). Behind an open panel it is darker, and so are the tabs
+        play = float(np.percentile(vision.crop(frame, [.81, .82, .125, .07]).max(axis=2), 98))
+        tabs = float(np.percentile(vision.crop(frame, [0, .055, .65, .045]).max(axis=2), 98))
+        if (play > 190 or play > 100 and tabs > 140) and self._has(frame, [.79, .80, .165, .11], ["PLAY"], 1):
             return "lobby"
         if self._has(frame, [.33, .365, .34, .07], ["LOBBY", "TRADE"], 2):
             return "server"
@@ -147,7 +150,9 @@ class Menu:
             return "slots"
         if self._has(frame, [.4, .54, .2, .42], ["CUSTOMIZATION", "ZONE", "CODES", "FRIENDS", "SETTINGS"], 2):
             return "title"
-        if self._has(frame, [.07, .055, .65, .045], ["QUESTS", "EQUIPMENT", "INVENTORY", "MARKET", "RANKINGS", "REGIMENT"], 2):
+        if tabs < 100 and self._has(frame, [.25, .4, .5, .2], ["MODIFIER", "CANNOT", "DISABLED", "ENABLED"], 2):
+            return "notice"
+        if tabs > 100 and self._has(frame, [.07, .055, .65, .045], ["QUESTS", "EQUIPMENT", "INVENTORY", "MARKET", "RANKINGS", "REGIMENT"], 2):
             return "tab"
         if self._has(frame, [.2, .1, .6, .8], ["RESUME", "RESPAWN", "PEOPLE", "GALLERY"], 2):
             return "roblox"
@@ -300,7 +305,14 @@ class Menu:
 
     def on_lobby(self, frame):
         self.mode_set, self.rejoining = None, False
+        if self.clicks.get("PLAY", 0) >= 3:     # it stays grey: to another page and back
+            return self._click("QUESTS, because PLAY does nothing", QUESTS)
         self._click("PLAY", PLAY)
+
+    def on_notice(self, frame):
+        """"This modifier cannot be disabled!" It goes away by itself."""
+        self.modifiers.refused()
+        self.safety.sleep(.4)
 
     def on_tab(self, frame):
         self._click("GEAR UP", GEAR_UP)
