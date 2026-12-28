@@ -130,8 +130,8 @@ class Runner:
             capture.SCALING[0] = capture.scaling(hwnd)
             self.log.info("Roblox is %dx%d, display scaling %d %%", *self.cap.rect[2:], capture.SCALING[0])
             cores = os.cpu_count() or 4
-            if self.raid:       # the other half is for the game
-                cv2.setNumThreads(max(1, cores // 2))
+            # in a raid the other half is for the game. Said both ways: a mission started in the same window after a raid gets all
+            cv2.setNumThreads(max(1, cores // 2) if self.raid else -1)
             self.log.info("this PC has %d threads, looking at the pictures uses %d", cores, cv2.getNumThreads())
             if not self._measured:
                 self._measured = True
