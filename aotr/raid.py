@@ -25,6 +25,7 @@ GONE = .5           # the bars are away this long without a transformation: a cu
 PRESS_EVERY = .06   # a move is pressed this often until its slot shows the cooldown ...
 PRESS_FOR = 1.8     # ... but not longer than this (3 s for the transformation, which takes a while to begin)
 CHEST_TRIES = {"left": 3, "right": 2}       # clicks on the same OPEN. The one on the right does nothing without a key
+LATE_FOR = 4        # the healing move is pressed for up to this long: while the boss holds us down the game takes no move at all
 LOW_FOR = 1.5       # the shift bar has to be too low for this long, not only in a flash
 
 
@@ -80,6 +81,7 @@ class Raid(Combat):
         self._buffs = [str(k) for k in c.get("raid_first_moves", ["3", "4"])]     # still to be pressed on the gear
         self._buffs_at, self._buffed = None, set()      # since when, and which of them were pressed
         self._midway = False        # START was pressed in the middle of a raid
+        self.fresh = False          # the raid was just loaded (set by the runner): then it can't be the middle of one
         self._once = []             # moves for once per transformation that are still to be pressed
         self._once_tries = 0        # how often one of them did not go off
         self._back = None           # just transformed: S is held since then
@@ -188,7 +190,9 @@ class Raid(Combat):
         if not self._fought:
             self._fought = True
             self.log.info("the boss has %.0f %% health", 100 * health)
-            if health < .97 or form == "titan":     # START in the middle of a raid
+            # START in the middle of a raid. Not in a new one: its bar still fills up while it fades in and was read as 87 to
+            # 93 % (3 of 193 raids on 2026-12-28), then the first moves were left out and the shift bar ran short
+            if health < .97 and not self.fresh or form == "titan":
                 self._buffs, self._midway = [], True
         if self._cutscene and health is not None:
             self._next_boss(frame, health)
@@ -286,8 +290,11 @@ class Raid(Combat):
                               p["key"], p["tries"], *("?" if v is None else "%.0f %%" % (100 * v) for v in (self._boss[0], self.last_hud.get("health"))))
                 return p["key"]
             return "on"
-        if now - p["since"] > (3 if p["key"] == self.k["shift_skill"] and self.form == "gear" else PRESS_FOR):
-            self._press, self._rest[p["key"]] = None, now + 2
+        late = self.form == "titan" and p["key"] == self._late()
+        if now - p["since"] > (3 if p["key"] == self.k["shift_skill"] and self.form == "gear" else LATE_FOR if late else PRESS_FOR):
+            self._press, self._rest[p["key"]] = None, now + (.5 if late else 2)
+            if late:
+                log.save_frame(frame, "raid_no_heal", ext="jpg", keep=12)
             self.log.info("  move %s does not go off", p["key"])
             if p["key"] in self._once:
                 self._once_tries += 1
@@ -304,13 +311,25 @@ class Raid(Combat):
         self.puncher.off()
         self._press = {"key": key, "since": now, "at": -99.0, "tries": 0, "gone": 0}
 
+    def _late(self):
+        """The move for when we have little health left: it heals."""
+        return str(self.c.get("raid_late_move", "3"))
+
+    def _heal_now(self, frame, now):
+        """Little health: the healing move comes before the one that is being pressed. On 2026-12-28 another move took the first
+        moment in which the game listened again, or we died before it was tried once more (5 of 9 lost raids)."""
+        late, p = self._late(), self._press
+        if late and self._weak >= 3 and p and not p["gone"] and p["key"] not in (late, str(self.c.get("raid_out_move", "4"))) \
+                and self._ready(frame, late):
+            self._begin(late, now)
+
     def _next_move(self, frame, now, near=True):
         """Which move of the titan form is due, or None. The first two kinds don't need the boss right in front of us."""
-        if now - self._move_done < self.c.get("raid_move_gap", .8):
-            return None
-        late = str(self.c.get("raid_late_move", "3"))
+        late = self._late()
         if late and self._weak >= 3 and self._ready(frame, late):
             return late
+        if now - self._move_done < self.c.get("raid_move_gap", .8):
+            return None
         for key in self._once + ([str(k) for k in self.c.get("raid_moves", ["1", "2"])] if near else []):
             if self._ready(frame, key):
                 return key
@@ -510,6 +529,8 @@ class Raid(Combat):
     def _as_titan(self, frame, now):
         c = self.c
         out = str(c.get("raid_out_move", "4"))
+        if not out:         # no key chosen for it in the window: he stays a titan
+            self._out_due = None
         health = self.last_hud.get("health")
         self._weak = self._weak + 1 if health is not None and health <= c.get("raid_late_at", .6) else 0
         if self._back is not None:      # not on top of him: first a bit away, and nothing else
@@ -524,6 +545,7 @@ class Raid(Combat):
             self._back = None
             self._stop_moving()
             now = time.monotonic()
+        self._heal_now(frame, now)
         said = self._pressing(frame, now)
         if said == "on":
             there = self._look(frame, now)
@@ -534,7 +556,8 @@ class Raid(Combat):
             self._once.remove(said)
         if said == out and self._out_due:
             self._out_due, self._out_at = None, now
-            self.log.info("leaving the titan form, to transform again")
+            bar = self.last_hud.get("shift")
+            self.log.info("leaving the titan form with %s of the shift bar, to transform again", "?" if bar is None else "%.0f %%" % (100 * bar))
         if self._out_at is not None:
             if now - self._out_at < 6:
                 self._stop_moving()
@@ -543,7 +566,7 @@ class Raid(Combat):
             self.log.info("  still a titan -> going on like this")
             self._out_at = None
         if self._out_due:
-            bar, least = self.last_hud.get("shift"), c.get("raid_again_least", .6)
+            bar, least = self.last_hud.get("shift"), c.get("raid_again_least", .65)
             if bar is not None and bar >= least:
                 if self._ready(frame, out):
                     self._begin(out, now)

@@ -32,6 +32,12 @@ def find_roblox():
     return hwnd or first or None
 
 
+def window_gone():
+    """No Roblox window at all: closed or crashed. A minimised one is still there."""
+    hwnd = find_roblox()
+    return IS_WINDOWS and not (hwnd and user32.IsWindowVisible(hwnd))
+
+
 def roblox_in_front(hwnd):
     return IS_WINDOWS and hwnd is not None and user32.GetForegroundWindow() == hwnd
 

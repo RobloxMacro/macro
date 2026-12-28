@@ -54,7 +54,7 @@ def make_reader(cfg):
         return vision.Reader(cfg)
     except Exception:
         print("\nTesseract (the text reader) was not found.\n"
-              "  1. Install it:   winget install UB-Mannheim.TesseractOCR\n"
+              "  1. Install it:   double-click Setup.bat in this folder\n"
               "  2. Close this window, open a NEW cmd window and try again.\n"
               "  3. Still not found? Put the full path of tesseract.exe into config.json -> ocr.tesseract_cmd\n"
               "     (use double backslashes, e.g. C:\\\\Program Files\\\\Tesseract-OCR\\\\tesseract.exe)\n")
