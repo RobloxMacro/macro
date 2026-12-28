@@ -15,6 +15,7 @@ For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file it
 ## Before you start
 
 - In the game: **Hook Assist, Lock On and Nape Assist on**, transformation on slot 1, thunder spears.
+- Set the graphics to the **very lowest** setting. The macro is made for it, and it is lighter for your PC. With other settings the sky looks different, and on Outskirts Skirmish it may not find the right direction.
 - Leave Roblox full screen or maximised, and don't cover it. Any screen size, shape and Windows display scaling is fine: when it starts, the macro looks how big Roblox is and where the game draws its bars and buttons there. It never changes the Roblox window.
 - Set up the first mission yourself (map, mode, difficulty, modifiers). The macro takes over once you are in the mission. Or turn on **Set up the first mission too** on the page **Mission** and press START in the lobby.
 - **Shiganshina Breach**: just stand where the mission starts. The macro finds the gate in the wall, boosts over it to the titans outside, skips the cutscene and transforms on the roof of the headquarters.
