@@ -56,6 +56,7 @@ def client_rect(hwnd):
 
 HIGH = 1440     # Every picture is made this high, whatever the screen: all the sizes in the code are meant for that.
 SCREEN = [HIGH]  # how high the pictures really are, before that
+SCALING = [None]    # the display scaling of Windows there in percent, once it is known (set by the runner)
 
 
 def scaling(hwnd):

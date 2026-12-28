@@ -70,6 +70,7 @@ class Runner:
         self._no_spears = None      # 0 spears are read since: [when, pictures in a row]
         self._ran_out = False       # the spears ran out in this mission before the titan form
         self._joins = 0             # how often the game was opened anew in a row
+        self._anews = 0             # raids in a row that were left because of the shift bar
 
     # ---------------------------------------------------------------------------
     def run(self):
@@ -126,7 +127,8 @@ class Runner:
             if not capture.roblox_in_front(hwnd):
                 raise RobloxNotInFront()
             self.cap.layout.note = self.log.info
-            self.log.info("Roblox is %dx%d, display scaling %d %%", *self.cap.rect[2:], capture.scaling(hwnd))
+            capture.SCALING[0] = capture.scaling(hwnd)
+            self.log.info("Roblox is %dx%d, display scaling %d %%", *self.cap.rect[2:], capture.SCALING[0])
             cores = os.cpu_count() or 4
             if self.raid:       # the other half is for the game
                 cv2.setNumThreads(max(1, cores // 2))
@@ -302,6 +304,28 @@ class Runner:
         self._joins = 0
         self._join_again()
 
+    def _anew(self, frame):
+        """The raid says itself that it is not worth going on (its shift bar): join the game again. Not for ever: when that did
+        not help three times in a row, the raid is played to its end. True = we are out of it."""
+        why, self.combat.hopeless = self.combat.hopeless, None
+        self.combat._bar_fine = False       # says it only once in a raid
+        if self._anews >= 3:
+            self.log.info("%s, but joining again did not help %d times -> playing it to the end", why, self._anews)
+            return False
+        if not rejoin.possible():
+            self.log.info("%s, but Roblox links don't work on this computer, so it goes on", why)
+            return False
+        if not capture.roblox_in_front(self.cap.hwnd):
+            self.combat.hopeless = why      # when Roblox is in front again
+            raise RobloxNotInFront()
+        self._anews += 1
+        self.log.warning("mission not done after %.1f minutes: %s -> leaving the game and joining again",
+                         (time.monotonic() - (self._mission_since or time.monotonic())) / 60, why)
+        log.save_frame(frame, "fail_shift_bar", ext="jpg", keep=10)
+        self._joins = 0
+        self._join_again()
+        return True
+
     def _join_again(self):
         """Close Roblox, open the game with a link, and let the menu do the rest (SELECT under slot A, PLAY, ...)."""
         self.inp.release_all()
@@ -419,6 +443,8 @@ class Runner:
         if self._too_long(frame):
             return self._restart(frame)
         result = self.combat.tick(frame)
+        if self.raid and self.combat.hopeless and self._anew(frame):
+            return "rejoin"
         self._watch_spears(frame)
         if self.combat.respawned:   # Shiganshina: died and back at the start, so find the gate again
             self.combat.respawned, self._calibrate_next, self._fresh = False, True, True
@@ -518,6 +544,7 @@ class Runner:
             self._new_mission, self._loaded_since = True, None
             self._late_rewards()
             self.runs += 1
+            self._anews = 0
             r = self._retry = {"clicks": 0, "at": -99.0, "starting": False, "panel": frame}
             self.log.info("mission over: run %d", self.runs)
             if self._enough():

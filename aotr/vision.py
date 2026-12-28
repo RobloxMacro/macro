@@ -1,9 +1,12 @@
 """Everything the macro learns from a screenshot: bar levels, skill cooldowns, titans, screen text."""
 import math
+import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 
 import cv2
 import numpy as np
@@ -999,7 +1002,7 @@ def find_titans_outline(frame, cfg):
 # --- text (OCR) -----------------------------------------------------------
 class Reader:
     def __init__(self, cfg):
-        import os, shutil
+        import shutil
         # Tesseract's own multithreading makes it SLOWER when two reads overlap (background screen
         # check + a click), sometimes 50x: one thread per read is fastest here
         os.environ.setdefault("OMP_THREAD_LIMIT", "1")
@@ -1019,6 +1022,7 @@ class Reader:
         if cmd:
             pytesseract.pytesseract.tesseract_cmd = cmd
         pytesseract.get_tesseract_version()  # fails right here (not mid-run) when Tesseract is missing
+        self._pool = None
         self.upscale = cfg["ocr"]["upscale"]
         self.max_ocr_width = cfg["ocr"].get("max_ocr_width", 1400)
 
@@ -1026,12 +1030,32 @@ class Reader:
         """[(WORD, cx, cy)] with centres as WINDOW fractions."""
         return [w for part in self.word_passes(frame, region) for w in part]
 
+    def words_at_once(self, frame, regions):
+        """words() of several places, and all of it at the same time: the menu has to be quick, and each reading only uses one
+        thread of the PC."""
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(max(2, min(8, os.cpu_count() or 4)))
+        jobs = [[self._pool.submit(job) for job in self._passes(frame, r)] for r in regions]
+        return [[w for job in passes for w in job.result()] for passes in jobs]
+
     def word_passes(self, frame, region):
         """The same words, one OCR pass at a time (a caller that already found what it needs stops early)."""
+        seen = set()
+        for job in self._passes(frame, region):
+            out = []
+            for w, cx, cy in job():
+                key = (w, round(cx * frame.shape[1] / 8), round(cy * frame.shape[0] / 8))
+                if key not in seen:
+                    seen.add(key)
+                    out.append((w, cx, cy))
+            yield out
+
+    def _passes(self, frame, region):
+        """The readings of that place, still to be done: functions that give [(WORD, cx, cy)]."""
         x0, y0, x1, y1 = region_px(frame.shape, region)
         roi = frame[y0:y1, x0:x1]
         if roi.size == 0:
-            return
+            return []
         # the game's text is gold / white on dark panels: brightest channel -> Otsu -> dark text on white
         v = roi.max(axis=2)
         # small regions get upscaled for small text; big ones are capped (OCR time grows with pixels)
@@ -1039,9 +1063,8 @@ class Reader:
         if scale != 1.0:
             v = cv2.resize(v, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
         _, b = cv2.threshold(v, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        seen = set()
-        # gold text on dark panels, then dark text on gold buttons (RETRY, CREATE)
-        for img, psm in ((255 - b, 6), (255 - b, 11), (b, 11)):
+
+        def read(img, psm):
             out = []
             d = self.t.image_to_data(img, config=f"--psm {psm}", output_type=self.t.Output.DICT)
             for i, w in enumerate(d["text"]):
@@ -1050,11 +1073,10 @@ class Reader:
                     continue
                 cx = x0 + (d["left"][i] + d["width"][i] / 2) / scale
                 cy = y0 + (d["top"][i] + d["height"][i] / 2) / scale
-                key = (w, round(cx / 8), round(cy / 8))
-                if key not in seen:
-                    seen.add(key)
-                    out.append((w, cx / frame.shape[1], cy / frame.shape[0]))
-            yield out
+                out.append((w, cx / frame.shape[1], cy / frame.shape[0]))
+            return out
+        # gold text on dark panels, then dark text on gold buttons (RETRY, CREATE)
+        return [partial(read, img, psm) for img, psm in ((255 - b, 6), (255 - b, 11), (b, 11))]
 
     def buttons(self, frame):
         """The game's gold buttons (BACK, CREATE, RETRY, ...): found by colour, each read on its own.

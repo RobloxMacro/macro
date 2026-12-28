@@ -19,6 +19,7 @@ from .config import ROOT
 
 LINK_FILE = ROOT / "webhook.txt"
 LINK = re.compile(r"https://(?:\w+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+/?")
+FAINT = {"Scars"}        # hardly to be seen: an empty red box looks like it by .79
 ICONS = Path(__file__).resolve().parent / "reward_icons"     # one picture per reward; the file name is its name
 BOXES = (.28, .565, .44, .19)       # where the boxes are, below OBTAINED
 PANEL = (.297, .181, .406, .637)    # the whole end panel
@@ -119,7 +120,7 @@ def name_of(box):
     """The name of the known reward that looks the same, or None."""
     this = icon(box)
     best = max(((_alike(this, seen), name) for name, seen in _known().items()), default=(0, None))
-    return best[1] if best[0] > .8 else None
+    return best[1] if best[0] > (.9 if best[1] in FAINT else .8) else None
 
 
 def glyphs(box):

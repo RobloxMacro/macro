@@ -24,7 +24,8 @@ QUICK = .2          # ... but only this long when we changed it ourselves
 GONE = .5           # the bars are away this long without a transformation: a cutscene
 PRESS_EVERY = .06   # a move is pressed this often until its slot shows the cooldown ...
 PRESS_FOR = 1.8     # ... but not longer than this (3 s for the transformation, which takes a while to begin)
-CHEST_TRIES = 3     # clicks on the same OPEN
+CHEST_TRIES = {"left": 3, "right": 2}       # clicks on the same OPEN. The one on the right does nothing without a key
+LOW_FOR = 1.5       # the shift bar has to be too low for this long, not only in a flash
 
 
 class Puncher:
@@ -103,6 +104,9 @@ class Raid(Combat):
         self._press = None          # the move that is being pressed: {key, since, at, tries, gone}
         self._rest = {}             # moves that did not go off: not again before that time
         self._move_done = -99.0     # when the last move went off
+        self.hopeless = None        # why this raid is not worth going on with: the runner joins the game anew then
+        self._bar_low = None        # the shift bar is too low since then, None = it was high enough or not seen as a titan yet
+        self._bar_fine = False      # ... it was high enough in this raid
         self._out_due = None        # leave the titan form and transform again (once, after the first boss): due since then
         self._again = False         # ... we are out of it: transform right here
         self._again_at = -99.0
@@ -188,6 +192,8 @@ class Raid(Combat):
                 self._buffs, self._midway = [], True
         if self._cutscene and health is not None:
             self._next_boss(frame, health)
+        if form == "titan":
+            self._watch_bar(now)
         return self._as_titan(frame, now) if form == "titan" else self._on_gear(frame, now)
 
     def _known_form(self, form, now):
@@ -242,6 +248,19 @@ class Raid(Combat):
                 if any(name in w or vision._close(name, w) for w, _, _ in words):
                     return name
         return None
+
+    def _watch_bar(self, now):
+        """With less than raid_rejoin_below of the shift bar already at the first boss there is no second transformation: then
+        the raid is started anew (the player, 2026-12-27: if and only if it is below 60 % and on the first wave)."""
+        least, bar = self.c.get("raid_rejoin_below", .6), self.last_hud.get("shift")
+        if not least or self.wave != 1 or self._midway or bar is None or bar < .05:      # 0 is read in a flash
+            return
+        if bar >= least:
+            self._bar_fine, self._bar_low = True, None
+        elif self._bar_fine:
+            self._bar_low = self._bar_low or now
+            if now - self._bar_low >= LOW_FOR and not self.hopeless:
+                self.hopeless = "the shift bar is at %.0f %% and it is still the first wave" % (100 * bar)
 
     # -- moves -----------------------------------------------------------------
     def _ready(self, frame, key):
@@ -595,10 +614,12 @@ class Raid(Combat):
             side = "left" if x < .5 else "right"
             if side == "right" and not self.c.get("raid_key_chest", True):
                 continue
-            if s["clicks"].get(side, 0) < CHEST_TRIES:
+            if s["clicks"].get(side, 0) < CHEST_TRIES[side]:
                 s["clicks"][side] = s["clicks"].get(side, 0) + 1
                 self._click("OPEN, the chest on the %s" % side, (x, y))
                 return True
+            if side == "right" and not s["finish"]:
+                self.log.info("the chest on the right does not open (no key left?) -> only the first one")
         if now - s["since"] > 1.2:
             s["finish"] += 1
             self._click("FINISH", finish)
