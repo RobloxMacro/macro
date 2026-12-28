@@ -1,1 +1,1 @@
-Outskirts Skirmish finds its direction by the mountains now, so it starts straight and boosts right away. Use the very lowest graphics setting, the macro is made for it.
+The macro has a new home on GitHub (RobloxMacro). Updates come from there now, nothing else changes.
