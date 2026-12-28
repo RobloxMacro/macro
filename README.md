@@ -8,13 +8,13 @@ It only looks at the screen and presses keys and moves the mouse, the way you wo
 
 ## What it does in the raid
 
-This macro is new and was only tested with a recording and a simulation so far.
+It did 22 of 22 raids in a row on one PC (version 1.2.5), one every two and a half minutes.
 
 1. It skips the cutscene and uses the moves 3 and 4 at once.
 2. It walks forward for 3 seconds, transforms and steps back for half a second. Then it turns to the boss: to the red skull on him, or the white diamond above him.
 3. In titan form it uses 5 once, 1 and 2 whenever they are ready, 3 when your own health is down to 60 %, and punches in between.
-4. For the second boss it leaves the titan form (4) and transforms again, if at least 60 % of the shift bar is left. The third part it plays without that.
-5. It opens the chests (the one that costs a key can be turned off), presses FINISH and RETRY and starts over.
+4. For the second boss it leaves the titan form (4) and transforms again, if at least 60 % of the shift bar is left. The third part it plays without that. When the bar is below 60 % already at the first boss, it leaves the game and joins again for a new raid.
+5. It opens the chests (the one that costs a key can be turned off, and without a key it only opens the first one), presses FINISH and RETRY and starts over.
 
 To use it: page **Fight**, choose **Female Titan Raid**, and press START where the raid begins.
 
@@ -42,7 +42,7 @@ For the desktop, right-click it and make a shortcut. The file itself has to stay
 - In the game: **Hook Assist, Lock On and Nape Assist on**, transformation on slot 1, thunder spears.
 - Leave Roblox full screen or maximised, and don't cover it. Any screen size, shape and Windows display scaling is fine: when it starts, the macro looks how big Roblox is and where the game draws its bars and buttons there. It never changes the Roblox window.
 - Set up the first mission yourself (map, mode, difficulty, modifiers). The macro takes over once you are in the mission. Or turn on **Set up the first mission too** on the page **Mission** and press START in the lobby.
-- **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses 3 and 4 at once, walks forward for 3 seconds, transforms and steps back for half a second. It finds the boss by the red skull on him or the white diamond above him. As a titan it uses 5 once, 1 and 2 whenever they are ready and 3 when your own health is down to 60 %, and punches in between. For the second boss it leaves the titan form (4) and transforms again, if at least 60 % of the shift bar is left. At the end it opens the chests, then FINISH and RETRY. Which moves it uses, and whether it opens the chest that costs a key, can be set on the page **Fight**.
+- **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses 3 and 4 at once, walks forward for 3 seconds, transforms and steps back for half a second. It finds the boss by the red skull on him or the white diamond above him. As a titan it uses 5 once, 1 and 2 whenever they are ready and 3 when your own health is down to 60 %, and punches in between. For the second boss it leaves the titan form (4) and transforms again, if at least 60 % of the shift bar is left. When the bar is below 60 % already at the first boss, it leaves the game and joins again for a new raid (at most three times in a row; `raid_rejoin_below` in config.json, 0 = never). At the end it opens the chests, then FINISH and RETRY. Without a key it only opens the first chest. Which moves it uses, and whether it opens the chest that costs a key, can be set on the page **Fight**.
 
 ## The window
 
