@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 
 from .config import CONFIG, DEFAULTS, ROOT, macros, use_macro
 
-REPO = "zenexxy/macro"
+REPO = "RobloxMacro/macro"
 API = "https://api.github.com/repos/{repo}"
 VERSION_FILE = ROOT / "version.txt"
 BACKUP = ROOT / "backup"            # the version before the last update
