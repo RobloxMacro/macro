@@ -1,8 +1,8 @@
 # AOTR Macro: Female Titan Raid
 
-This branch is the page of the **Female Titan Raid** macro for **Attack on Titan Revolution** on Roblox (Windows). For the missions go to [`outskirts-skirmish`](https://github.com/zenexxy/macro/tree/outskirts-skirmish) or [`shiganshina-breach`](https://github.com/zenexxy/macro/tree/shiganshina-breach).
+This branch is the page of the **Female Titan Raid** macro for **Attack on Titan Revolution** on Roblox (Windows). For the missions go to [`outskirts-skirmish`](../../tree/outskirts-skirmish) or [`shiganshina-breach`](../../tree/shiganshina-breach).
 
-All macros are one program, so the code is the same on every branch, and only this page is different. Updates always come from [`main`](https://github.com/zenexxy/macro).
+All macros are one program, so the code is the same on every branch, and only this page is different. Updates always come from [`main`](../../tree/main).
 
 It only looks at the screen and presses keys and moves the mouse, the way you would. It does not read or change Roblox's memory. Macros can still be against the rules of Roblox or of the game, so you use it at your own risk.
 
