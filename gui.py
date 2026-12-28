@@ -1,4 +1,4 @@
-"""AOTR Macro - window with Start / Stop (double-click "AOTR Macro.exe").
+"""AOTR Macro - window with Start / Stop (double-click "AOTR Macro.pyw").
 
 Start (or its key while in Roblox) runs the same farm as ``py main.py run``; Stop or its key ends it. While it runs, a strip
 over the game says what it is doing (aotr/overlay.py).
