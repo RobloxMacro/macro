@@ -77,6 +77,7 @@ ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
     (r"another difficulty or other modifiers", "Another mission was chosen: leaving to the menu", ""),
     (r"menu: modifiers: ", "Not every modifier could be set, going on", "~"),
     (r"menu: the list of modifiers does not open", "The modifiers did not open, going on without", "~"),
+    (r"the mountains don't tell which way we look", "Direction not found, starting straight ahead. Set the graphics to the lowest setting", "~"),
     (r"back at the start \(died\?\)", "Died, going again", "~"),
     (r"the connection is gone", "Connection lost, rejoining", "~"),
     (r"menu: back in the game", "Connected again", ""),
