@@ -3,7 +3,7 @@ blurred or touch, and single digits can't be cut out any more. But font, size an
 numbers are drawn from saved characters and compared with the box.
 
 amounts.npz: shapes = the characters 0 to 9 and the comma, first as they look when they are sharp, then as they look on a
-PC that draws them blurred; widths = how far each one moves the next, end = where the last one ends. Everything is
+PC that draws them blurred, then as they look on the laptop of the raids; widths = how far each one moves the next, end = where the last one ends. Everything is
 measured in a box that is made 400 pixels high."""
 from pathlib import Path
 
@@ -15,8 +15,10 @@ PAD = 6                 # this much more than its width is saved of a character,
 BLUR, SHIFT, MOVED = 2., 3, .004        # every character may stand up to SHIFT pixels off; a pixel costs this share
 BRIGHT = .5, .65, .8, 1.                # how bright the text is compared with the sharp one
 ENDS = -6, -3, 0, 3, 6                  # the whole number can end this much further left or right in its box,
-LOWER = 0, 2, -2                        # and stand this much lower or higher: one pixel of the screen is about 4 here
+LOWER = 0, 2, -2, 4                     # and stand this much lower or higher: one pixel of the screen is about 4 here
+SMALLER = .95, .9, .86, .82             # from a million on the text is made smaller, so that it fits into the box
 FITS, MARGIN = .75, .045    # how much of the text must be explained, and how much better than by any other number
+LONG = .84                  # explained worse than this: maybe it is a long number in smaller text
 SURE = .93                  # sharp text: no need to compare it with the blurred characters too
 CHARS = "0123456789,"
 _saved = []
@@ -50,12 +52,24 @@ def ink(line):
 
 def match(box):
     """(number, how much of the text it explains, how much better than the next number)."""
-    seen = cv2.GaussianBlur(ink(strip(box)), (0, 0), BLUR)
+    line = ink(strip(box))
     best = None, 0., 0.
     for known in _characters():
         if best[1] < SURE:
-            best = max([best] + [_match(np.roll(seen, -lower, axis=0), known) for lower in LOWER], key=lambda m: m[1])
+            best = _best(line, known, best)
+    if best[1] < LONG:
+        for k in SMALLER:
+            end, middle = known["end"], SIZE[1] / 2     # it ends at the same place and keeps its middle
+            bigger = cv2.warpAffine(line, np.float32([[1 / k, 0, end - end / k], [0, 1 / k, middle - middle / k]]), SIZE)
+            found = _best(bigger, known, (None, 0., 0.))
+            if found[0] and found[0] >= 1e6:
+                best = max(best, found, key=lambda m: m[1])
     return best
+
+
+def _best(line, known, best):
+    seen = cv2.GaussianBlur(line, (0, 0), BLUR)
+    return max([best] + [_match(np.roll(seen, -lower, axis=0), known) for lower in LOWER], key=lambda m: m[1])
 
 
 def _match(seen, known):
@@ -103,4 +117,6 @@ def _match(seen, known):
 def read(box):
     """The amount, or None when it is not certain."""
     number, fits, margin = match(box)
-    return number if number is not None and fits > FITS and margin > MARGIN else None
+    if number is None or number >= 1e6 and (fits < LONG or margin < 2 * MARGIN):    # smaller text is easier to get wrong
+        return None
+    return number if fits > FITS and margin > MARGIN else None

@@ -4,6 +4,7 @@ import difflib
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -90,15 +91,42 @@ def ticked(frame, y):
     return float((inside > 100).mean()) > .05
 
 
-def rows(reader, frame):
-    """[(name or None, upper edge of its box, is it on?)] of what can be seen of the list."""
-    out = []
-    for y in boxes(frame):
+def _again(line, known):
+    """The name of the row that looked just the same before, or None. Reading takes much longer than comparing."""
+    middle = line[4:-4, 6:-6]
+    fits = sorted(((float(cv2.matchTemplate(seen, middle, cv2.TM_CCOEFF_NORMED).max()), n) for n, seen in known.items()), reverse=True)
+    return fits[0][1] if fits and fits[0][0] > .9 and (len(fits) == 1 or fits[0][0] - fits[1][0] > .1) else None
+
+
+def rows(reader, frame, known=None):
+    """[(name or None, upper edge of its box, is it on?)] of what can be seen of the list, all of it read at the same time.
+    known = a dict that keeps how the names look."""
+    known = {} if known is None else known
+
+    def name(y):
         line = frame[y + 2:y + 52, slice(*NAME)].max(axis=2)
         _, line = cv2.threshold(line, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        line = cv2.copyMakeBorder(255 - line, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
-        out.append((_name(reader.t.image_to_string(line, config="--psm 7")), y, ticked(frame, y)))
-    return out
+        found = _again(line, known)
+        if found is None:
+            ink = cv2.copyMakeBorder(255 - line, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
+            found = _name(reader.t.image_to_string(ink, config="--psm 7"))
+        return found, line
+    places = boxes(frame)
+    if not places:
+        return []
+    with ThreadPoolExecutor(len(places)) as pool:
+        names = list(pool.map(name, places))
+    for found, line in names:
+        if found:
+            known.setdefault(found, line)
+    return [(found, y, ticked(frame, y)) for (found, _), y in zip(names, places)]
+
+
+def moved_on(before):
+    """A test for Menu._wait: the list has moved since this picture."""
+    look = lambda f: f[TOP:BOTTOM:2, LEFT[0]:NAME[1]:2].max(axis=2)
+    first = look(before)
+    return lambda f: float(cv2.absdiff(look(f), first).mean()) > 4
 
 
 class Modifiers:
@@ -107,6 +135,7 @@ class Modifiers:
 
     def __init__(self, menu):
         self.menu = menu
+        self.looks = {}             # how the names look
         self.begin()
 
     def begin(self):
@@ -138,18 +167,21 @@ class Modifiers:
             return True
         if now - self.since > SECONDS:
             return self._over("this takes too long")
-        found = rows(menu.reader, frame)
+        found = rows(menu.reader, frame, self.looks)
         for name, y, on in found:
             if name is None:
                 continue
             self.seen[name] = on
-            if on != (name in want) and name not in self.fixed and self.clicked.get(name, 0) < 2:
+            if on != (name in want) and name not in self.fixed and self.clicked.get(name, 0) < 3:
                 self.clicked[name] = self.clicked.get(name, 0) + 1
                 self.last = name, self.changed
                 self.changed, self.before = True, None
-                menu._click("modifier %s %s" % (name, "off" if on else "on"), (CLICK_X, (y + BOX / 2) / frame.shape[0]), .5)
+                menu._click("modifier %s %s" % (name, "off" if on else "on"), (CLICK_X, (y + BOX / 2) / frame.shape[0]), .6,
+                            until=lambda f, y=y, on=on: ticked(f, y) != on)
                 return False
-        self._wheel({name: y for name, y, _ in found if name})
+        if all(n in self.seen for n in names(menu.cfg)):        # that was all of them, no need to look for the end
+            return self._pass_over(want)
+        self._wheel({name: y for name, y, _ in found if name}, frame)
         return self._pass_over(want) if self.still >= 2 else False
 
     def refused(self):
@@ -159,7 +191,7 @@ class Modifiers:
             self.fixed.add(name)
             self.menu.log.info("menu: the game does not let us switch %s -> it stays as it is", name)
 
-    def _wheel(self, places):
+    def _wheel(self, places, frame):
         """Turn the list on by about three rows, so that nothing is skipped. It counts when it does not move any more."""
         menu = self.menu
         if self.before:
@@ -175,9 +207,9 @@ class Modifiers:
         self.before = places, notches
         if self.still < 2:
             menu.inp.point_at(*WHEEL)
-            menu.safety.sleep(.1)
+            menu.safety.sleep(.05)
             menu.inp.scroll(self.way * notches, pause=.03)
-            menu.safety.sleep(.45)
+            menu._wait(.8, until=moved_on(frame))
 
     def _pass_over(self, want):
         self.passes += 1

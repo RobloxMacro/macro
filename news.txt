@@ -1,1 +1,1 @@
-Start in the lobby fixed: it also works when PLAY is grey, and when the game does not let a modifier be switched off.
+The raid works on PCs with another display scaling (no more running in circles), the way through the menu is much faster, raid rewards are read better, and the raid starts anew when the shift bar is below 60 % on the first wave.

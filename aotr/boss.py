@@ -5,6 +5,8 @@ import os
 import cv2
 import numpy as np
 
+from . import capture
+
 BAR = (835, 1744, 120, 142)         # the red bar at the top: left and right end, upper and lower edge (2560x1440)
 EDGES = (114, 147)                  # the golden lines above and below it
 SKY, FLOOR = 150, 1170              # between the bar of the boss and our own slots
@@ -12,6 +14,7 @@ SIZES = (.5, .56, .63, .71, .8, .9, 1.0, 1.12)      # the skull is drawn bigger 
 LEAST = .62                         # how alike a skull has to be
 MARKS = (24, 29, 35, 42, 50, 60, 72, 86, 103, 120)      # width of the white diamond above the boss
 MARK_LEAST = .62
+SIGNS = 1.35                        # all of this is for a display scaling of 150 % and a window 1600 lines high
 _skull = None
 _marks = None
 
@@ -32,6 +35,20 @@ def health(frame):
     return edge / len(red) if fits > .85 else None
 
 
+def signs():
+    """How big the game draws the skull and the diamond here, compared to the pictures they were learned from. They grow with
+    the display scaling of Windows and not with the window. At 100 % they are a quarter smaller, so the boss seemed to be far
+    away when he was right there: the macro walked through him and in circles (2026-12-27 19:22)."""
+    if not capture.SCALING[0]:
+        return 1.0
+    k = capture.SCALING[0] / 100 * capture.HIGH / capture.SCREEN[0] / SIGNS
+    return k if abs(k - 1) > .06 else 1.0
+
+
+def _as_learned(part, k):
+    return part if k == 1 else cv2.resize(part, None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA if k > 1 else cv2.INTER_LINEAR)
+
+
 def _redness(part):
     b, g, r = cv2.split(part)
     return cv2.subtract(r, cv2.max(b, g))
@@ -44,17 +61,21 @@ def skull(frame, near=None):
     if _skull is None:
         _skull = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), "skull.png"), cv2.IMREAD_GRAYSCALE)
     H, W = frame.shape[:2]
+    k = signs()
+
+    def look(x0, x1, y0, y1):
+        if y1 <= y0 or x1 <= x0:
+            return None
+        found = _skull_in(_as_learned(frame[y0:y1, x0:x1], k))
+        return found and ((x0 + k * found[0]) / W, (y0 + k * found[1]) / H, found[2])
+    found = None
     if near:
         x, y = int(near[0] * W), int(near[1] * H)
-        x0, y0 = max(0, x - 260), max(SKY, y - 220)
-        found = _skull_in(frame[y0:max(y0, min(FLOOR, y + 220)), x0:x + 260], x0, y0)
-        if found:
-            return found[0] / W, found[1] / H, found[2]
-    found = _skull_in(frame[SKY:FLOOR], 0, SKY)
-    return found and (found[0] / W, found[1] / H, found[2])
+        found = look(max(0, x - 260), x + 260, max(SKY, y - 220), min(FLOOR, y + 220))
+    return found or look(0, W, SKY, FLOOR)
 
 
-def _skull_in(part, x0, y0):
+def _skull_in(part):
     """Roughly first, in a quarter of the size, then exactly around the places that look like it. On 540 pictures of a raid it
     finds the same as looking exactly everywhere, in a third of the time."""
     if min(part.shape[:2]) < 80:
@@ -91,7 +112,7 @@ def _skull_in(part, x0, y0):
             # the forehead is white: the red numbers and a red coat have nothing white there
             white = pale[v + int(.16 * h):v + int(.36 * h), u + int(.25 * w):u + int(.75 * w)]
             if white.size and float(np.median(white)) > 165:
-                best = fit, x0 + ax + u + w / 2, y0 + ay + v + h / 2, s
+                best = fit, ax + u + w / 2, ay + v + h / 2, s
     return best and best[1:]
 
 
@@ -113,18 +134,18 @@ def marker(frame, far=True):
     if _marks is None:      # the big ones are looked for in a quarter of the size, which is faster
         _marks = [(w, 2 if w < 50 else 4, _mark(w / (2 if w < 50 else 4))) for w in MARKS]
     H, W = frame.shape[:2]
-    top, bottom = SKY, 1000
-    part = cv2.resize(frame[top:bottom], None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    top, bottom, k = SKY, 1000, signs()
+    part = cv2.resize(frame[top:bottom], None, fx=.5 / k, fy=.5 / k, interpolation=cv2.INTER_AREA)
     pale = cv2.min(cv2.min(part[..., 0], part[..., 1]), part[..., 2])
     # only what is a bit brighter than right next to it, and all of that alike: in the fog the sign is hardly brighter
     thin = cv2.min(cv2.morphologyEx(pale, cv2.MORPH_TOPHAT, np.ones((13, 13), np.uint8)), 14)
-    thin[:130, 1000:] = 0       # OBJECTIVES
+    thin[:int(130 / k), int(1000 / k):] = 0       # OBJECTIVES
     views = {2: thin, 4: cv2.resize(thin, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)}
     best = None
     for width, by, mark in _marks if far else _marks[4:]:
         _, fit, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(views[by], mark, cv2.TM_CCOEFF_NORMED))
         if fit >= MARK_LEAST and (best is None or fit > best[0]):
-            best = fit, (x + mark.shape[1] / 2) * by / W, (top + (y + .35 * mark.shape[0]) * by) / H, width
+            best = fit, (x + mark.shape[1] / 2) * by * k / W, (top + (y + .35 * mark.shape[0]) * by * k) / H, width
     return best and best[1:]
 
 
