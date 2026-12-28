@@ -1,16 +1,35 @@
 import json
-import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "config.json"       # the settings of whoever uses it
 DEFAULTS = ROOT / "defaults.json"   # what they are in this version; config.json starts as a copy of it
 
+# Which skill is in which slot differs from player to player, so a new copy starts without any: everybody chooses their own
+# in the window. Not empty in defaults.json: an update would then take them away from everybody who never changed them.
+OWN_KEYS = {"keys": {"combat_skills": [], "titan_skills": []},
+            "combat": {"raid_first_moves": [], "raid_moves": [], "raid_once_moves": [], "raid_late_move": "", "raid_out_move": ""}}
+
+
+def first_settings():
+    """config.json of a new copy: the defaults, with no skill or move chosen yet."""
+    cfg = json.loads(DEFAULTS.read_text(encoding="utf-8"))
+    for section, empty in OWN_KEYS.items():
+        cfg[section].update(empty)
+    CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def keys_missing(cfg):
+    """True when not one skill or move is chosen for the macro that is set: it would only shoot or punch."""
+    if cfg["mission"].get("mode") == "RAID":
+        return not any(cfg["combat"].get(key) for key in ("raid_first_moves", "raid_moves", "raid_once_moves"))
+    return not any(cfg["keys"].get(key) for key in ("combat_skills", "titan_skills"))
+
 
 def load(path=None):
     p = Path(path) if path else CONFIG
     if p == CONFIG and not p.exists():
-        shutil.copyfile(DEFAULTS, CONFIG)
+        first_settings()
     with open(p, encoding="utf-8") as fh:
         cfg = json.load(fh)
     keys = cfg.get("keys", {})

@@ -16,6 +16,9 @@ PLAYED = log.ROOT / "logs" / "mission.json"
 NAMES = ("NO PERKS", "NO SKILLS", "NO MEMORIES", "NIGHTMARE", "ODDBALL", "INJURY PRONE", "CHRONIC INJURIES", "FOG",
          "GLASS CANNON", "TIME TRIAL", "FATIGUE", "EVOLUTION", "BORING", "SIMPLE", "PRIMITIVE")
 NOT_IN_RAIDS = "NIGHTMARE", "EVOLUTION", "BORING", "SIMPLE", "PRIMITIVE"     # the list of a raid is shorter (2026-12-27)
+# (mode, map, difficulty): what the logs up to 2026-12-28 showed every time. Everything else is found out while it runs
+ABSENT = {("SKIRMISH", "OUTSKIRTS", "FREEDOM"): ("BORING", "SIMPLE", "PRIMITIVE")}
+REFUSES = {("RAID", "FEMALE", "FREEDOM"): ("FATIGUE",)}
 TOP, BOTTOM = 631, 1116        # the part of the panel that shows the list (pixels of the 2560x1440 picture)
 LEFT, RIGHT = (782, 796), (867, 881)    # the left and the right edge of the boxes
 BOX = 90                       # height of a box. From one to the next it is 104.5
@@ -91,35 +94,28 @@ def ticked(frame, y):
     return float((inside > 100).mean()) > .05
 
 
-def _again(line, known):
-    """The name of the row that looked just the same before, or None. Reading takes much longer than comparing."""
-    middle = line[4:-4, 6:-6]
-    fits = sorted(((float(cv2.matchTemplate(seen, middle, cv2.TM_CCOEFF_NORMED).max()), n) for n, seen in known.items()), reverse=True)
-    return fits[0][1] if fits and fits[0][0] > .9 and (len(fits) == 1 or fits[0][0] - fits[1][0] > .1) else None
+def rows(reader, frame, looks):
+    """[(name or None, upper edge of its box, is it on?)] of what can be seen of the list. Names that look like one we know
+    are not read (looks.py), all others at the same time."""
+    H, W = frame.shape[:2]
+    places = [(y, [NAME[0] / W, (y + 2) / H, (NAME[1] - NAME[0]) / W, 50 / H]) for y in boxes(frame)]
 
-
-def rows(reader, frame, known=None):
-    """[(name or None, upper edge of its box, is it on?)] of what can be seen of the list, all of it read at the same time.
-    known = a dict that keeps how the names look."""
-    known = {} if known is None else known
-
-    def name(y):
-        line = frame[y + 2:y + 52, slice(*NAME)].max(axis=2)
-        _, line = cv2.threshold(line, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        found = _again(line, known)
+    def name(place):
+        y, region = place
+        found = looks.find("modifier", frame, region)
         if found is None:
+            line = frame[y + 2:y + 52, slice(*NAME)].max(axis=2)
+            _, line = cv2.threshold(line, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             ink = cv2.copyMakeBorder(255 - line, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
             found = _name(reader.t.image_to_string(ink, config="--psm 7"))
-        return found, line
-    places = boxes(frame)
+            if found:
+                looks.learn("modifier", frame, region, found)
+        return found
     if not places:
         return []
     with ThreadPoolExecutor(len(places)) as pool:
-        names = list(pool.map(name, places))
-    for found, line in names:
-        if found:
-            known.setdefault(found, line)
-    return [(found, y, ticked(frame, y)) for (found, _), y in zip(names, places)]
+        found = list(pool.map(name, places))
+    return [(n, y, ticked(frame, y)) for n, (y, _) in zip(found, places)]
 
 
 def moved_on(before):
@@ -131,16 +127,27 @@ def moved_on(before):
 
 class Modifiers:
     """Goes through the list from the top to the bottom, clicks what is not as wanted, and goes back up to see that it all
-    stayed that way: one modifier may switch another one off. Every step() looks first and does one thing."""
+    stayed that way: one modifier may switch another one off. Once that was so, the way back up is left out for the same
+    choice. Every step() looks first and does one thing."""
 
     def __init__(self, menu):
         self.menu = menu
-        self.looks = {}             # how the names look
+        self.forget()
         self.begin()
+
+    def forget(self):
+        """What it knows from the rooms before, for each kind of mission."""
+        self.absent = {k: set(v) for k, v in ABSENT.items()}        # these are not in the list there
+        self.refuses = {k: set(v) for k, v in REFUSES.items()}      # the game does not let us switch these there
+        self.proved = set()         # with this choice nothing switched anything else off
 
     def begin(self):
         """A new room."""
-        self.fixed = set()          # the game does not let us switch these
+        m = self.menu.cfg["mission"]
+        self.kind = m.get("mode"), m.get("map"), m.get("difficulty")
+        self.fixed = self.refuses.setdefault(self.kind, set())
+        self.gone = self.absent.setdefault(self.kind, set())
+        self.missed = set()         # were wanted, but the list ended before them
         self.last = None            # the one that was clicked last, and whether another one was switched before it
         self.done = False           # the list is as wanted, or it can't be done
         self.opened = 0             # how often MODIFIERS was clicked in this room
@@ -152,6 +159,7 @@ class Modifiers:
     def _turn(self, way):
         self.way = way              # -1 = down the list, 1 = up
         self.seen, self.clicked, self.changed = {}, {}, False
+        self.moved = False                     # the list did move on this way
         self.before, self.still = None, 0      # the rows before the wheel was turned, and how often nothing moved since
 
     def step(self, frame):
@@ -167,7 +175,7 @@ class Modifiers:
             return True
         if now - self.since > SECONDS:
             return self._over("this takes too long")
-        found = rows(menu.reader, frame, self.looks)
+        found = rows(menu.reader, frame, menu.looks)
         for name, y, on in found:
             if name is None:
                 continue
@@ -179,10 +187,18 @@ class Modifiers:
                 menu._click("modifier %s %s" % (name, "off" if on else "on"), (CLICK_X, (y + BOX / 2) / frame.shape[0]), .6,
                             until=lambda f, y=y, on=on: ticked(f, y) != on)
                 return False
-        if all(n in self.seen for n in names(menu.cfg)):        # that was all of them, no need to look for the end
+        if all(n in self.seen or n in self.gone for n in names(menu.cfg)):        # that was all of them, no need to look for the end
             return self._pass_over(want)
         self._wheel({name: y for name, y, _ in found if name}, frame)
-        return self._pass_over(want) if self.still >= 2 else False
+        if self.still < 2:
+            return False
+        if self.way < 0 and self.moved and found and all(n for n, _, _ in found):
+            # the end of the list. What would come after the last one is not there; when it is wanted, look twice
+            there = names(menu.cfg)
+            rest = there[max(there.index(n) for n in self.seen) + 1:]
+            self.gone.update(n for n in rest if n not in want or n in self.missed)
+            self.missed.update(rest)
+        return self._pass_over(want)
 
     def refused(self):
         """The game says that the one we just clicked can't be switched (Fatigue, 2026-12-27): it stays as it is."""
@@ -198,7 +214,7 @@ class Modifiers:
             moved = [abs(y - self.before[0][n]) for n, y in places.items() if n in self.before[0]]
             if moved and max(moved) > 5:
                 self.notch = max(self.notch, max(moved) / self.before[1])    # less only means that the list ended
-                self.still = 0
+                self.still, self.moved = 0, True
             elif moved or not places:
                 self.still += 1
             else:
@@ -215,8 +231,15 @@ class Modifiers:
         self.passes += 1
         there = names(self.menu.cfg)
         wrong = [n for n in there if n not in self.fixed and self.seen.get(n, n not in want) != (n in want)]
-        unseen = [n for n in there if n not in self.seen]
-        if self.passes < PASSES and (self.changed or wrong or unseen):
+        wrong = [n for n in wrong if n not in self.gone]
+        unseen = [n for n in there if n not in self.seen and (n not in self.gone or n in want)]
+        choice = self.kind, frozenset(want)
+        if not wrong and not unseen:
+            if not self.changed:
+                self.proved.add(choice)
+            elif choice in self.proved:     # each click was seen to work, and nothing else changed the last time
+                self.changed = False
+        if self.passes < PASSES and (self.changed or wrong or any(n not in self.gone for n in unseen)):
             self._turn(-self.way)
             return False
         if wrong or unseen or self.changed:
