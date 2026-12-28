@@ -1,8 +1,8 @@
 # AOTR Macro: Shiganshina Breach
 
-This branch is the page of the **Shiganshina Breach** macro for **Attack on Titan Revolution** on Roblox (Windows). For Outskirts Skirmish go to the branch [`outskirts-skirmish`](https://github.com/zenexxy/macro/tree/outskirts-skirmish).
+This branch is the page of the **Shiganshina Breach** macro for **Attack on Titan Revolution** on Roblox (Windows). For Outskirts Skirmish go to the branch [`outskirts-skirmish`](../../tree/outskirts-skirmish).
 
-Both macros are one program: they share the fight, the window, the menus and the updates. So the code is the same on every branch, and only this page is different. Updates always come from [`main`](https://github.com/zenexxy/macro).
+Both macros are one program: they share the fight, the window, the menus and the updates. So the code is the same on every branch, and only this page is different. Updates always come from [`main`](../../tree/main).
 
 It only looks at the screen and presses keys and moves the mouse, the way you would. It does not read or change Roblox's memory. Macros can still be against the rules of Roblox or of the game, so you use it at your own risk.
 
