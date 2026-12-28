@@ -6,10 +6,10 @@ It only looks at the screen and presses keys and moves the mouse, the way you wo
 
 | Branch | What it is for |
 | --- | --- |
-| [`main`](https://github.com/zenexxy/macro) | The whole macro with all game modes. Download this one; **Check for updates** takes it too. |
-| [`outskirts-skirmish`](https://github.com/zenexxy/macro/tree/outskirts-skirmish) | Outskirts Skirmish: what it does step by step, and where that is in the code. |
-| [`shiganshina-breach`](https://github.com/zenexxy/macro/tree/shiganshina-breach) | Shiganshina Breach: the same for that mode. |
-| [`female-titan-raid`](https://github.com/zenexxy/macro/tree/female-titan-raid) | Female Titan Raid: the same for that mode. |
+| [`main`](../../tree/main) | The whole macro with all game modes. Download this one; **Check for updates** takes it too. |
+| [`outskirts-skirmish`](../../tree/outskirts-skirmish) | Outskirts Skirmish: what it does step by step, and where that is in the code. |
+| [`shiganshina-breach`](../../tree/shiganshina-breach) | Shiganshina Breach: the same for that mode. |
+| [`female-titan-raid`](../../tree/female-titan-raid) | Female Titan Raid: the same for that mode. |
 
 The modes share the window and the menus, so the code is the same on every branch. You choose the mode in the window, on the page **Fight**.
 
