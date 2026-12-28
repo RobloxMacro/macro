@@ -19,7 +19,7 @@ The modes share the window and the menus, so the code is the same on every branc
 2. Install **Tesseract**, which reads the text on the screen. Open cmd and run `winget install UB-Mannheim.TesseractOCR`.
 3. On this page press **Code**, then **Download ZIP**, and unpack it into a folder of its own.
 4. Open cmd in that folder and run `py -m pip install -r requirements.txt`.
-5. Double-click **AOTR Macro.exe**. It only opens the macro with Python. If Windows or your antivirus blocks it, open cmd in that folder and run `py gui.py`, which does the same.
+5. Double-click **AOTR Macro.pyw** (Windows may show it as **AOTR Macro**, type Python File). If it does not open, open cmd in that folder and run `py gui.py`, which does the same.
 
 For the desktop, right-click it and make a shortcut. The file itself has to stay in the folder.
 
