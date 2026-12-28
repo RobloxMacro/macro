@@ -26,6 +26,7 @@ class Start:
         self.c = cfg["combat"]
         self.log = log.get()
         self._turned = None         # degrees that LOCK_UNITS turned us
+        self._twice = None          # does the key have to be pressed twice in a new mission? None = not known yet
         self.faced = False          # the mountains told which way we look, before the first boost
         self._sure = False          # the known value comes from two tests on this PC that said the same
         self._remember()
@@ -97,10 +98,18 @@ class Start:
         for presses in range(5):
             if self._follows():
                 self.log.info("shift lock is on%s", " now" if presses else "")
+                if fresh and presses:
+                    # On one PC the first press did nothing in 1258 of 1259 missions, and finding that out took a second
+                    # each time (2026-12-28). Two at once from then on, and never again when that was wrong.
+                    self._twice = presses == 2 if self._twice is None else self._twice and presses == 1
                 return True
             if presses < 4:
-                self.log.info("shift lock is off -> switching it on")
+                double = fresh and not presses and self._twice
+                self.log.info("shift lock is off -> switching it on%s", " (two presses, like last time)" if double else "")
                 self.inp.tap(self.cfg["keys"]["lock"])
+                if double:
+                    self.safety.sleep(.1)
+                    self.inp.tap(self.cfg["keys"]["lock"])
                 self.safety.sleep(.3)
         self.log.warning("the camera does not follow the mouse, even after pressing the shift lock key")
         if fresh:   # too little to see to tell. A mission begins with it off, so one press more and it is on

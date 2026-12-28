@@ -28,8 +28,8 @@ try:
     import pytesseract  # noqa: F401
 except ImportError as exc:  # pyw has no console: say it in a box
     r = tk.Tk(); r.withdraw()
-    messagebox.showerror("AOTR Macro", f"A package is missing: {exc.name}\n\nOpen cmd in this folder and run:\n"
-                         "py -m pip install -r requirements.txt")
+    messagebox.showerror("AOTR Macro", f"A package is missing: {exc.name}\n\nDouble-click Setup.bat in this folder, "
+                         "then open the macro again.")
     sys.exit(1)
 
 from aotr import capture, config, log, modifiers, overlay, rewards, sendlogs, update, vision, widgets  # noqa: E402
@@ -46,9 +46,17 @@ NO_SLOT, COMBO_LENGTH = "–", 5
 ONE_ROUTE = "Only one"      # shown when the macro has no routes to choose from
 # key in config.json -> its name in the window and the slots to choose from (1 on the gear is the transformation)
 COMBOS = {"combat_skills": ("Skill combo", "2345"), "titan_skills": ("Titan combo", "1234")}
-RAID_COMBOS = {"raid_moves": ("Moves used all the time", "1235", "Titan form: each one again as soon as it is ready."),
-               "raid_once_moves": ("Moves used once", "1235", "Once after every transformation, right away."),
-               "raid_first_moves": ("Moves at the start", "2345", "Before transforming, as soon as the raid begins.")}  # in combat
+KEYS_HINT = ("Each number is a key that the macro presses. Key 2 uses whatever you have in slot 2 of the skill bar in the game. "
+             "Click + to add a key, or click a number to change or remove it.")
+COMBO_HINTS = {"combat_skills": "The skills of your gear, used before you transform. They go from left to right, then again from the start. Click the word "
+                                "below a key to choose how close to the titans it is used: Close is right above them, Long is from high up.",
+               "titan_skills": "The moves of your titan, used after you transform. They go from left to right, then again from the start."}
+RAID_KEYS = {"raid_out_move": ("Leave titan form", "The key that turns you back, to transform again for the second boss"),
+             "raid_late_move": ("Healing move", "The key of the titan move that heals you")}    # in combat, one key each
+NO_KEY = "None"
+RAID_COMBOS = {"raid_moves": ("Moves used all the time", "12345", "Titan moves that are used again and again, each as soon as it is ready."),
+               "raid_once_moves": ("Moves used once", "12345", "Titan moves that are used one time, right after every transformation."),
+               "raid_first_moves": ("Moves at the start", "2345", "Skills of your gear that are used when the raid starts, before you transform.")}  # in combat
 RANGES = ("Close", "Medium", "Long")    # from where each skill of the skill combo is used (keys.combo_ranges)
 # What the window tells about a run: (line of the log, what is shown, colour). The log file keeps every detail.
 ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
@@ -189,6 +197,11 @@ class App:
                 tk.Label(page, text=title, bg=w.BG, fg=w.TEXT, font=look.font(15, True), bd=0).pack(anchor="w", pady=(0, px(9)))
             return page
 
+        def wrap(label):
+            """A text that is too long for its place goes on in the next line."""
+            label.configure(justify="left", anchor="w")
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(px(100), e.width)))
+
         def row(page, name, hint=None):
             """A setting: its name on the left. What is returned is the place for the control on the right."""
             f = tk.Frame(page, bg=w.BG)
@@ -200,8 +213,9 @@ class App:
             made = [tk.Label(left, text=name, bg=w.BG, fg=w.TEXT, font=look.font(15), bd=0, pady=0)]
             if hint:
                 made.append(tk.Label(left, text=hint, bg=w.BG, fg=w.MUTED, font=look.font(12.5), bd=0, pady=0))
+                wrap(made[1])
             for label in made:
-                label.pack(anchor="w")
+                label.pack(anchor="w", fill="x" if label is not made[0] else "none")
             right.labels = made
             return right
 
@@ -225,7 +239,9 @@ class App:
             return made
 
         def small(page, text, **pack):
-            tk.Label(page, text=text, bg=w.BG, fg=w.MUTED, font=look.font(13), bd=0, justify="left").pack(anchor="w", **pack)
+            label = tk.Label(page, text=text, bg=w.BG, fg=w.MUTED, font=look.font(13), bd=0)
+            wrap(label)
+            label.pack(fill="x", **pack)
 
         # -- Home
         home = self.pages["Home"]
@@ -257,11 +273,14 @@ class App:
         page = part("Fight", line=False)
         self.macro_var, self.route_var = tk.StringVar(), tk.StringVar()
         self.shift_var, self.gather_var = tk.IntVar(), tk.BooleanVar()
-        self.macro_box = pick(page, "Macro", None, self.macro_var, config.macros(self.cfg), self.choose_macro)
-        self.route_box = pick(page, "Route", "How it flies to gather the titans", self.route_var, [ONE_ROUTE], self.choose_route)
+        self.macro_box = pick(page, "Macro", "The mission or raid you want to play", self.macro_var, config.macros(self.cfg), self.choose_macro)
+        self.route_box = pick(page, "Route", "The path the macro flies to gather the titans", self.route_var, [ONE_ROUTE], self.choose_route)
         start = len(page.winfo_children())      # from here on: only for the missions, a raid has its own settings
         self.gather_box = switch(page, "Gather titans first", self.gather_var,
-                                 lambda: self.changed("Gather titans first: " + ("on" if self.gather_var.get() else "off")))
+                                 lambda: self.changed("Gather titans first: " + ("on" if self.gather_var.get() else "off")),
+                                 "Flies across the map before fighting, so that the titans follow and group up")
+        part("Fight", "Your keys")
+        small(page, KEYS_HINT)
         self.combo_vars, self.tiles = {}, {}
         self.range_vars = [tk.StringVar(value=NO_SLOT) for _ in range(COMBO_LENGTH)]
         for key, (label, slots) in COMBOS.items():
@@ -274,19 +293,25 @@ class App:
                 more = (self.range_vars[i], RANGES, self.choose_range) if key == "combat_skills" else ()
                 self.tiles[key].append(w.Tile(line, look, var, slots, NO_SLOT, lambda key=key, i=i: self.choose_combo(key, i), *more))
                 self.tiles[key][-1].pack(side="left", padx=(0, px(8)))
-            if key == "combat_skills":
-                small(page, "Used from left to right, then again. Close: right above the titans. Long: from high up.", pady=(px(8), 0))
-        number(part("Fight"), "Transform at", "How full the shift bar has to be", self.shift_var, 10, 100, 5, lambda n: f"{n} %")
+            small(page, COMBO_HINTS[key], pady=(px(8), 0))
+        number(part("Fight"), "Transform at", "Turns into a titan when the shift bar is this full. Your transformation has to be in slot 1", self.shift_var, 10, 100, 5, lambda n: f"{n} %")
 
         inside = self.pages["Fight"].inside
         self.mission_parts = [(f, f.pack_info()) for f in inside.winfo_children()[start:]]
         self.late_var = tk.IntVar()
         start = len(inside.winfo_children())
-        page = part("Fight", "Raid")
-        number(page, "Use move 3 at", "How much health you have left at most", self.late_var, 5, 100, 5, lambda n: f"{n} %")
+        page = part("Fight", "Your keys")
+        small(page, KEYS_HINT + " Your transformation has to be in slot 1.", pady=(0, px(8)))
+        self.raid_key_vars = {}
+        for key, (label, hint) in RAID_KEYS.items():
+            self.raid_key_vars[key] = tk.StringVar(value=NO_KEY)
+            pick(page, label, hint, self.raid_key_vars[key], [NO_KEY] + [f"Key {n}" for n in range(1, 6)],
+                 lambda key=key, label=label: self.changed(f"{label}: {self.raid_key_vars[key].get()}"))
+        number(page, "Heal at", "Uses the healing move when your health is this low or lower", self.late_var, 5, 100, 5, lambda n: f"{n} %")
         self.key_chest_var = tk.BooleanVar()
         switch(page, "Open the chest that needs a key", self.key_chest_var,
-               lambda: self.changed("Chest that needs a key: " + ("open it" if self.key_chest_var.get() else "leave it")))
+               lambda: self.changed("Chest that needs a key: " + ("open it" if self.key_chest_var.get() else "leave it")),
+               "Uses one of your chest keys to open the second chest after the raid")
         for key, (label, slots, hint) in RAID_COMBOS.items():
             page = part("Fight", label)
             line = tk.Frame(page, bg=w.BG)
@@ -302,12 +327,13 @@ class App:
         # -- Mission: what the macro chooses in the menu
         self.difficulty_var, self.first_var, self.own_var = tk.StringVar(), tk.BooleanVar(), tk.BooleanVar()
         page = part("Mission", "Difficulty", line=False)
+        small(page, "The macro chooses this difficulty in the game menu.", pady=(0, px(9)))
         levels = w.Flow(page, look)
         levels.pack(fill="x")
         for name in DIFFICULTIES:
             levels.add(w.Chip(levels, look, name.title(), self.difficulty_var, name.title(), self.choose_mission))
         page = part("Mission")
-        switch(page, "Choose the modifiers", self.own_var, self.choose_mission, "Off: they stay as they are in the game")
+        switch(page, "Choose the modifiers", self.own_var, self.choose_mission, "On: the macro uses only the ones you select here. Off: it doesn't change them")
         self.mod_place = tk.Frame(page, bg=w.BG, height=1)
         self.mod_place.pack(fill="x")
         self.mod_flow = w.Flow(self.mod_place, look)
@@ -317,8 +343,8 @@ class App:
             self.mod_chips[name] = self.mod_flow.add(w.Chip(self.mod_flow, look, name.title(), self.mod_vars[name], None,
                                                             lambda name=name: self.choose_mission(name)))
         page = part("Mission")
-        switch(page, "Set up the first mission too", self.first_var, self.choose_mission, "Then Start also works in the lobby")
-        small(page, "The macro sets this in the menu. A change counts after the mission that is running.", pady=(px(16), 0))
+        switch(page, "Set up the first mission too", self.first_var, self.choose_mission, "On: you can press Start in the lobby. Off: go into the first mission yourself, then press Start")
+        small(page, "If you change something while the macro is running, it takes effect after the current mission.", pady=(px(16), 0))
 
         # -- Discord. The link is a password of sorts: never shown, never in config.json or the log
         page = part("Discord", "Webhook link", line=False)
@@ -328,33 +354,37 @@ class App:
         w.Button(line, look, "Test", self.test_webhook, high=40).pack(side="right", padx=(px(10), 0))
         self.link_field = w.Field(line, look, self.webhook_var, self.save_link, show="\u2022")
         self.link_field.pack(side="left", fill="x", expand=True)
-        small(page, "Sends your rewards after every mission. Leave it empty to turn it off.", pady=(px(8), 0))
-        self.logs_btn = w.Button(row(part("Discord"), "Send the logs", "The last runs as one file, to the same channel"), look, "Send logs", self.send_logs)
+        small(page, "Sends your rewards to Discord after every mission. Leave this empty to turn it off.", pady=(px(8), 0))
+        self.logs_btn = w.Button(row(part("Discord"), "Send the logs", "Sends your latest logs, settings and screenshots to the same Discord channel, to help find problems"), look, "Send logs", self.send_logs)
         self.logs_btn.pack()
 
         # -- Settings
         self.runs_var, self.menu_var, self.long_var = tk.IntVar(), tk.IntVar(), tk.DoubleVar()
         page = part("Settings", line=False)
-        number(page, "Menu at retry", "Leaves to the menu and starts the mission again there", self.menu_var, 0, 1000, 1, lambda n: str(n or "Never"))
-        number(page, "Restart after", "When a mission takes longer than this", self.long_var, 0, 60, 1, lambda n: f"{n:g} min" if n else "Never")
-        number(page, "Stop after", "This many missions", self.runs_var, 0, 10000, 10, lambda n: str(n or "Never"))
+        number(page, "Menu at retry", "At this retry, the macro restarts the mission from the menu instead", self.menu_var, 0, 1000, 1, lambda n: str(n or "Never"))
+        number(page, "Restart after", "If a mission takes longer than this, the macro closes Roblox, rejoins and starts it again", self.long_var, 0, 60, 1, lambda n: f"{n:g} min" if n else "Never")
+        number(page, "Stop after", "The macro stops by itself after this many missions", self.runs_var, 0, 10000, 10, lambda n: str(n or "Never"))
         page = part("Settings")
         self.key_btns = {}
         for key, (label, _) in KEYS.items():
-            self.key_btns[key] = w.Button(row(page, label, "Click, then press the new key" if key == "start_key" else None),
+            self.key_btns[key] = w.Button(row(page, label, f"{'Starts' if key == 'start_key' else 'Stops'} the macro. To change it, click the button and press a new key"),
                                           look, "", lambda key=key: self.choose_key(key), wide=px(136))
             self.key_btns[key].pack()
         self.strip_var, self.frames_var = tk.BooleanVar(), tk.BooleanVar()
-        switch(page, "Status over the game", self.strip_var, self.choose_strip)
+        switch(page, "Status over the game", self.strip_var, self.choose_strip, "Shows what the macro is doing on top of the Roblox window")
         page = part("Settings")
         switch(page, "Save debug pictures", self.frames_var,
-               lambda: self.changed("Debug pictures " + ("on" if self.frames_var.get() else "off")), "Helps to find mistakes. Leave it off on a slow PC")
+               lambda: self.changed("Debug pictures " + ("on" if self.frames_var.get() else "off")), "Saves extra screenshots that help find problems. Leave this off on a slow PC")
         tools = w.Flow(page, look, 8)
         tools.pack(fill="x", pady=(px(8), 0))
         for text, command in (("Open logs", self.open_logs), ("Test picture", self.test_picture), ("Calibrate", self.calibrate)):
             tools.add(w.Button(tools, look, text, command))
         self.rec_btn = tools.add(w.Button(tools, look, "Record", self.toggle_record))
-        self.update_btn = w.Button(row(part("Settings"), f"Version {update.installed()}"), look, "Check for updates", self.update_clicked)
+        small(page, "Open logs: opens the folder with the log files.\n"
+                    "Test picture: takes a screenshot and marks what the macro sees in it.\n"
+                    "Calibrate: measures your mouse speed. Stand still in a mission first.\n"
+                    "Record: saves a screenshot every 2 seconds while you play yourself.", pady=(px(8), 0))
+        self.update_btn = w.Button(row(part("Settings"), f"Version {update.installed()}", "Looks for a newer version of the macro and installs it"), look, "Check for updates", self.update_clicked)
         self.update_btn.pack()
 
         self.vars["status"].trace_add("write", lambda *_: self._show_state())
@@ -585,6 +615,9 @@ class App:
             combo = [str(x) for x in self.cfg["combat" if key in RAID_COMBOS else "keys"].get(key, [])]
             for i, var in enumerate(boxes):
                 var.set(combo[i] if i < len(combo) else NO_SLOT)
+        for key, var in self.raid_key_vars.items():
+            chosen = str(self.cfg["combat"].get(key) or "")
+            var.set(f"Key {chosen}" if chosen else NO_KEY)
         for i, var in enumerate(self.range_vars):
             used = i < len(self.cfg["keys"]["combat_skills"])
             var.set(config.skill_range(self.cfg["keys"], i).title() if used else NO_SLOT)
@@ -607,7 +640,8 @@ class App:
             return False
         cfg = config.load()  # re-read: keep any hand edits to config.json
         fight = {"shift_at_fraction": shift / 100, "raid_late_at": late, "raid_key_chest": bool(self.key_chest_var.get()),
-                 **{key: self._combo(key) for key in RAID_COMBOS}}
+                 **{key: self._combo(key) for key in RAID_COMBOS},
+                 **{key: "" if var.get() == NO_KEY else var.get()[-1] for key, var in self.raid_key_vars.items()}}
         cfg["combat"].update(fight)
         mission = {"max_runs": runs, "menu_after_retries": menu, "restart_minutes": minutes, "difficulty": self.difficulty_var.get().upper(),
                    "auto_menus": bool(self.first_var.get()),
@@ -736,6 +770,12 @@ class App:
         self._typed()
         if not self.save_settings(quiet=True):
             return
+        if config.keys_missing(self.cfg):
+            self.show_page("Fight")
+            self.root.deiconify()
+            self.root.lift()        # the start key was pressed in the game: the window is behind it
+            self.say("Choose your keys first: click + on this page and pick the skills the macro may use.", "warn")
+            return
         hwnd = capture.find_roblox()
         if hwnd is None:
             self.say("No Roblox window found. Open Roblox first (not minimised).", "err")
@@ -775,8 +815,8 @@ class App:
             try:
                 reader = vision.Reader(cfg)
             except Exception:
-                lg.error("Tesseract (the text reader) was not found. Install it (winget install "
-                         "UB-Mannheim.TesseractOCR) or put the path of tesseract.exe in config.json -> ocr.tesseract_cmd")
+                lg.error("Tesseract (the text reader) was not found. Double-click Setup.bat in the macro's folder, or put "
+                         "the path of tesseract.exe in config.json -> ocr.tesseract_cmd")
                 return
             cap = capture.WindowCapture()
             if not cap.refresh():

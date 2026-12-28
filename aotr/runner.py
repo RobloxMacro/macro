@@ -23,6 +23,7 @@ from .start import Start
 ACTIVE_STATES = {"IN_MISSION", "MISSION_END", "LOADING"}
 OUTSIDE = 3, 8      # a page outside the mission has to be read this often in a row, over this many seconds, to end a fight
 EMPTY = 5, 2, 15    # 0 spears have to be read this often in a row, over this many seconds, and later in the mission than this
+WINDOW_GONE = 20    # Roblox has to be closed for this many seconds in the middle of a run before the game is opened again
 
 
 class Runner:
@@ -70,6 +71,8 @@ class Runner:
         self._no_spears = None      # 0 spears are read since: [when, pictures in a row]
         self._ran_out = False       # the spears ran out in this mission before the titan form
         self._joins = 0             # how often the game was opened anew in a row
+        self._windowless = None     # no Roblox window since then
+        self._reopened = 0          # how often Roblox closed by itself without a mission done in between
         self._anews = 0             # raids in a row that were left because of the shift bar
 
     # ---------------------------------------------------------------------------
@@ -81,8 +84,9 @@ class Runner:
                 self.safety.check()
                 frame = self.cap.grab()
                 if frame is None:
-                    self.log.warning("no Roblox window - waiting")
+                    self._no_window()
                     self.safety.sleep(2); continue
+                self._windowless = None
                 try:
                     if not self._fitted:
                         self._see_screen()
@@ -130,8 +134,8 @@ class Runner:
             capture.SCALING[0] = capture.scaling(hwnd)
             self.log.info("Roblox is %dx%d, display scaling %d %%", *self.cap.rect[2:], capture.SCALING[0])
             cores = os.cpu_count() or 4
-            if self.raid:       # the other half is for the game
-                cv2.setNumThreads(max(1, cores // 2))
+            # in a raid the other half is for the game. Said both ways: a mission started in the same window after a raid gets all
+            cv2.setNumThreads(max(1, cores // 2) if self.raid else -1)
             self.log.info("this PC has %d threads, looking at the pictures uses %d", cores, cv2.getNumThreads())
             if not self._measured:
                 self._measured = True
@@ -194,6 +198,25 @@ class Runner:
             handler(frame)
         else:
             self.safety.sleep(0.3)
+
+    def _no_window(self):
+        """Roblox is minimised, not open yet, or it closed in the middle of a run (2026-12-28 09:00, after eight hours: the macro
+        waited for the rest of the morning). In the last case the game is opened again, like after a lost connection."""
+        now = time.monotonic()
+        if self._windowless is None:
+            self._windowless = now
+            self.inp.release_all()
+            self.combat._stop_moving()
+            self.log.warning("no Roblox window - waiting")
+        self.safety.progress()
+        if not self._fitted or not capture.window_gone():
+            return
+        if self._reopened >= 3 or now - self._windowless < WINDOW_GONE or not self.cfg["mission"].get("rejoin", True) or not rejoin.possible():
+            return
+        self.log.warning("Roblox closed in the middle of the run -> opening the game again")
+        self._windowless, self._joins, self._reopened = None, 0, self._reopened + 1
+        self.cap.hwnd = capture.find_roblox()       # what may be left of it: a hidden window keeps the link from working
+        self._join_again()
 
     def _count_retries(self, n):
         if n != self.retries:
@@ -472,6 +495,8 @@ class Runner:
             if reloading:
                 self.log.info("the new mission is loaded -> starting run %d", self.runs + 1)
             self._fresh = reloading
+            if self.raid:
+                self.combat.fresh = reloading
             self._new_mission, self._ended, self._reloading, self._loaded_since = False, False, None, None
             self._mission_since = now
             return True
@@ -545,6 +570,7 @@ class Runner:
             self._late_rewards()
             self.runs += 1
             self._anews = 0
+            self._reopened = 0
             r = self._retry = {"clicks": 0, "at": -99.0, "starting": False, "panel": frame}
             self.log.info("mission over: run %d", self.runs)
             if self._enough():
