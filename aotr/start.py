@@ -271,7 +271,8 @@ class Start:
                 self.log.info("nothing we know -> levelling the camera")   # it may look far up or down
                 self._turn(-here, 100)
                 self._turn(0, 100)
-                self._turn(0, -80)
+                self._turn(0, -85)      # with 80 it looked 5 degrees too far down, and every boost of the route went that much
+                # flatter: nearly along the ground (2026-12-28, measured at the mountains)
                 here, leveled, sides = 0.0, True, [-25, 25, -50, 50] if name != "gate" else [10]
                 continue
             side = sides.pop(0)
