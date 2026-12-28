@@ -1,1 +1,1 @@
-Outskirts: the macro finds the right direction again when the game shows another sky. It now looks at the outline of the mountains as well, not only at the clouds. When it still can't tell, the boosts no longer go too low.
+Choosing the mission in the menu is much faster. The raid heals sooner, no longer takes a new raid for one in the middle, and opens Roblox again when it closes. The texts in the window are clearer, and Setup.bat installs everything a new PC needs.
