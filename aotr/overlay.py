@@ -94,6 +94,7 @@ SAYS = [(re.compile(p), text, seconds) for p, text, seconds in (
     (r"menu: Reconnect", "Reconnecting", 8),
     (r"menu: ", "Going through the menu", 3),
     (r"the connection is gone", "Connection lost, rejoining", 10),
+    (r"mission not done after .*shift bar", "Shift bar too low, joining again", 10),
     (r"mission not done after", "Took too long, joining again", 10),
     (r"opening the game", "Opening the game again", 30),
     (r"failure \d+/\d+", "Got stuck, trying again", 4),
