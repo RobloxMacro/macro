@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from . import log, modifiers, slots, vision
+from .looks import Looks
 from .inputs import RobloxNotInFront
 
 ROW = .8056                    # the gold buttons at the bottom of every panel
@@ -35,6 +36,16 @@ RAID_TITANS = {"ATTACK": (.69, .385), "ARMORED": (.69, .51), "FEMALE": (.69, .64
 CARDS = (.298, .417, .5315)    # the three game modes
 NOWHERE = (.5, .215)           # the cursor waits here: a button goes dark while it is on it
 MAP_NAME, LEVEL_NAME = [.235, .283, .35, .055], [.275, .425, .275, .047]      # on the difficulty page
+# pages that are known by their words: where these stand, which ones, and how many of them have to be there
+WORDS = {
+    "loading": ([.4, .88, .2, .07], ("LOADING",), 1),
+    "cards": ([.14, .32, .73, .065], ("MISSIONS", "RAIDS", "WAVES", "JOIN"), 2),
+    "lobby": ([.79, .80, .165, .11], ("PLAY",), 1),
+    "server": ([.33, .365, .34, .07], ("LOBBY", "TRADE"), 2),
+    "title": ([.4, .54, .2, .42], ("CUSTOMIZATION", "ZONE", "CODES", "FRIENDS", "SETTINGS"), 2),
+    "tab": ([.07, .055, .65, .045], ("QUESTS", "EQUIPMENT", "INVENTORY", "MARKET", "RANKINGS", "REGIMENT"), 2),
+}
+MODE_SEEN = {("OUTSKIRTS", "SKIRMISH"): 1}      # 269 of 269 times in the logs, so one look after START of the macro is enough
 POLL = .03          # how often it looks after a click whether the page has changed
 DIFFICULTIES = ("EASY", "NORMAL", "HARD", "SEVERE", "ABERRANT", "FREEDOM")
 
@@ -101,7 +112,9 @@ class Menu:
         self.log = log.get()
         self.layout = getattr(getattr(inp, "capture", None), "layout", None)
         self.lost = None           # since when the connection is gone, until a page of the game is there again
+        self.looks = Looks()       # how the words look: comparing is much faster than reading
         self.modifiers = modifiers.Modifiers(self)
+        self.mode_seen = dict(MODE_SEEN)    # how often a map opened with our game mode chosen already, since START of the macro
         self.begin()
 
     def begin(self, out=False, joining=False):
@@ -117,11 +130,17 @@ class Menu:
         self.seen, self.unread, self.blind = None, 0, 0
         self.clicks = {}           # what was clicked how often since the last new page
         self.at = -99.0
+        self.words_before = None   # how the words of this page looked in the last picture
         self.expect = None         # the page that the last click should open: looked for first
         self.loading = None, -99.0      # was LOADING there, and when it was read
         self.began = self.last_new = time.monotonic()
         if joining:
             self.lost = self.began
+
+    def _forget(self):
+        """Something went wrong: maybe because of what was taken from earlier, so look at everything anew."""
+        self.looks, self.mode_seen = Looks(), {}      # from now on it looks twice at the game mode as well
+        self.modifiers.forget()
 
     # -- looking -----------------------------------------------------------------
     def _read(self, frame, region):
@@ -130,6 +149,14 @@ class Menu:
     def _has(self, frame, region, words, need):
         seen = set(self._read(frame, region))
         return sum(any(_like(k, w) for w in seen) for k in words) >= need
+
+    def _page_words(self, frame, name):
+        """Do the words of that page stand there? Reads them."""
+        region, words, need = WORDS[name]
+        there = self._has(frame, region, words, need)
+        if there:
+            self.looks.learn("page " + name, frame, region, name)
+        return there
 
     def look(self, frame):
         """Name of the page, or None. The cheap checks first."""
@@ -149,20 +176,25 @@ class Menu:
         if float(frame[::16, ::16].mean()) < 4:
             return "black"
         if self.started:        # only the mission can come now, and that is seen without reading
+            if self.looks.find("page loading", frame, WORDS["loading"][0]):
+                return "loading"
             if time.monotonic() - self.loading[1] > 1.2:
-                self.loading = self._has(frame, [.4, .88, .2, .07], ["LOADING"], 1), time.monotonic()
+                self.loading = self._page_words(frame, "loading"), time.monotonic()
             return "loading" if self.loading[0] else None
         # PLAY can be grey as well (131 instead of 254, 2026-12-27 17:37). Behind an open panel it is darker, and so are the tabs
         play, tabs = _light(frame, PLAY_AREA), _light(frame, TABS_AREA)
+        may = {"lobby": play > 190 or play > 100 and tabs > 140, "tab": tabs > 100}
+        for name, (region, _, _) in WORDS.items():      # all that we know by their look, before anything is read
+            # (the tabs stand over the lobby too, so they only count when PLAY could not be read)
+            if name != "tab" and may.get(name, True) and self.looks.find("page " + name, frame, region):
+                return name
+        words = lambda name: lambda: may.get(name, True) and self._page_words(frame, name)
         tests = {
-            "loading": lambda: self._has(frame, [.4, .88, .2, .07], ["LOADING"], 1),
-            "cards": lambda: self._has(frame, [.14, .32, .73, .065], ["MISSIONS", "RAIDS", "WAVES", "JOIN"], 2),
-            "lobby": lambda: (play > 190 or play > 100 and tabs > 140) and self._has(frame, [.79, .80, .165, .11], ["PLAY"], 1),
-            "server": lambda: self._has(frame, [.33, .365, .34, .07], ["LOBBY", "TRADE"], 2),
+            "loading": words("loading"), "cards": words("cards"), "lobby": words("lobby"), "server": words("server"),
             "slots": lambda: self.rejoining and self._slot(frame, read_all=True),
-            "title": lambda: self._has(frame, [.4, .54, .2, .42], ["CUSTOMIZATION", "ZONE", "CODES", "FRIENDS", "SETTINGS"], 2),
+            "title": words("title"),
             "notice": lambda: tabs < 100 and self._has(frame, [.25, .4, .5, .2], ["MODIFIER", "CANNOT", "DISABLED", "ENABLED"], 2),
-            "tab": lambda: tabs > 100 and self._has(frame, [.07, .055, .65, .045], ["QUESTS", "EQUIPMENT", "INVENTORY", "MARKET", "RANKINGS", "REGIMENT"], 2),
+            "tab": words("tab"),
             "roblox": lambda: self._has(frame, [.2, .1, .6, .8], ["RESUME", "RESPAWN", "PEOPLE", "GALLERY"], 2)}
         return next((n for n in sorted(tests, key=lambda n: n != self.expect) if tests[n]()), None)
 
@@ -171,9 +203,18 @@ class Menu:
         return self.slot is not None
 
     def _titles(self, frame, *places):
-        """places = (region, names): which of its names stands in each of them, or None."""
-        found = self.reader.words_at_once(frame, [region for region, _ in places])
-        return [next((n for n in names if any(_like(n, w) for w, _, _ in words)), None) for words, (_, names) in zip(found, places)]
+        """places = (kind, region, names): which of its names stands in each of them, or None. Only what does not look like
+        a word that we know is read."""
+        found = [self.looks.find(kind, frame, region) for kind, region, _ in places]
+        found = [n if n in names else None for n, (_, _, names) in zip(found, places)]
+        new = [i for i, n in enumerate(found) if n is None]
+        if new:
+            for i, words in zip(new, self.reader.words_at_once(frame, [places[i][1] for i in new])):
+                kind, region, names = places[i]
+                found[i] = next((n for n in names if any(_like(n, w) for w, _, _ in words)), None)
+                if found[i]:
+                    self.looks.learn(kind, frame, region, found[i])
+        return found
 
     def _map_names(self):
         want = self.cfg["mission"]["map"]
@@ -246,6 +287,7 @@ class Menu:
             if name:
                 self.last_new = now
                 self.clicks, self.unread, self.expect = {}, 0, None
+                self.words_before = None
             self.seen = name
         if name and name not in ("end", "dialog", "mission", "black", "loading"):
             self.in_menu = True
@@ -264,6 +306,7 @@ class Menu:
         patience = m.get("rejoin_page_seconds", 240) if self.lost else m.get("menu_page_seconds", 90)
         if now - self.last_new > patience and name != "offline" or now - self.began > m.get("menu_seconds", 300) \
                 or max(self.clicks.values(), default=0) > 8:
+            self._forget()
             return "stuck"
         if name == "mission":
             if self.started or now - self.last_new > 8:
@@ -272,9 +315,20 @@ class Menu:
             return None
         handler = getattr(self, "on_" + name, None) if name else None
         if handler is None:
-            self.safety.sleep(.05 if self.started else .15)
+            self.safety.sleep(.05)
             return None
+        if name in WORDS and not self._steady(frame, name):
+            return self.safety.sleep(POLL)
         return handler(frame)
+
+    def _steady(self, frame, name):
+        """These pages are recognised while they still fade in, and a click then gets lost. So the words have to look the
+        same twice, but it does not wait longer than a second for that."""
+        x, y, w, h = WORDS[name][0]
+        now, before = vision.crop(frame, [x, y, w, h])[::3, ::3].copy(), self.words_before
+        self.words_before = now
+        same = before is not None and before.shape == now.shape and float(cv2.absdiff(now, before).mean()) < 1.5
+        return same or time.monotonic() - self.last_new > 1
 
     def on_offline(self, frame):
         """Roblox's box "Disconnected": Reconnect. As long as the internet is gone it comes back, so wait longer each
@@ -332,7 +386,7 @@ class Menu:
 
     def on_lobby(self, frame):
         self.mode_set, self.rejoining = None, False
-        if self.clicks.get("PLAY", 0) >= 3:     # it stays grey: to another page and back
+        if self.clicks.get("PLAY", 0) >= 3 and time.monotonic() - self.last_new > 5:     # it stays grey: to another page and back
             return self._click("QUESTS, because PLAY does nothing", QUESTS)
         light = _light(frame, PLAY_AREA)
         self._click("PLAY", PLAY, until=lambda f: _light(f, PLAY_AREA) < .75 * light)      # behind the open panel it is darker
@@ -384,13 +438,13 @@ class Menu:
 
     def _choose(self, frame, create):
         m = self.cfg["mission"]
-        shown, level = self._titles(frame, (MAP_NAME, self._map_names()), (LEVEL_NAME, DIFFICULTIES))
+        shown, level = self._titles(frame, ("map", MAP_NAME, self._map_names()), ("level", LEVEL_NAME, DIFFICULTIES))
         if shown != m["map"]:
             if shown or self._unread("map"):
                 self.mode_set = None
                 self._click("map " + m["map"], self._map_point(frame), until=changed(MAP_NAME, frame))
             return
-        if self.mode_set != m["map"]:
+        if self.mode_set != m["map"] and self.mode_seen.get((m["map"], m["mode"]), 0) < 2:
             return self._click("OBJECTIVES", OBJECTIVES, until=self._other_page("difficulty"))
         want = m.get("difficulty", "")
         if want in DIFFICULTIES:
@@ -414,14 +468,14 @@ class Menu:
         """Where to click for the map: the one with its name over it, else its usual place in the list."""
         want = self.cfg["mission"]["map"]
         places = list(self.maps.values())
-        there = self._titles(frame, *(([x - .065, y - .068, .13, .036], [want]) for x, y in places))
-        return next((p for p, name in zip(places, there) if name), None) or self.maps.get(want) or places[0]
+        there = self._titles(frame, *(("spot", [x - .065, y - .068, .13, .036], tuple(self.maps)) for x, y in places))
+        return next((p for p, name in zip(places, there) if name == want), None) or self.maps.get(want) or places[0]
 
     def on_mode(self, frame):
         """The game modes of this map: the chosen one is bright, the others are grey."""
         m = self.cfg["mission"]
         spots = [[x - .056, .4, .112, .04] for x in CARDS]
-        names = self._titles(frame, *((s, [m["mode"]]) for s in spots))
+        names = self._titles(frame, *(("mode", s, (m["mode"], "SKIRMISH", "ESCORT", "BREACH", "RANDOM")) for s in spots))
         light = [float(np.percentile(vision.crop(frame, s).max(axis=2), 99)) for s in spots]
         if m["mode"] in names:
             at = names.index(m["mode"])
@@ -431,6 +485,8 @@ class Menu:
             at = {"SKIRMISH": 0, "RANDOM": 2}.get(m["mode"], 1)
         if light[at] > 215 and light[at] >= max(light) - 5 and sorted(light)[1] < light[at] - 25:
             self.mode_set = m["map"]
+            if not any(what.startswith("game mode") for what in self.clicks):
+                self.mode_seen[m["map"], m["mode"]] = self.mode_seen.get((m["map"], m["mode"]), 0) + 1
             return self._click("%s is chosen, BACK" % m["mode"], MODE_BACK, until=self._other_page("mode"))
         self._click("game mode " + m["mode"], (CARDS[at], .6), until=changed([.24, .4, .35, .04], frame))
 
@@ -442,13 +498,15 @@ class Menu:
             else:
                 self.safety.sleep(.3)
             return
-        shown, level = self._titles(frame, ([.3, .275, .4, .055], self._map_names()), ([.4, .345, .2, .045], DIFFICULTIES))
+        shown, level = self._titles(frame, ("room map", [.3, .275, .4, .055], self._map_names()),
+                                    ("room level", [.4, .345, .2, .045], DIFFICULTIES))
         if None in (shown, level) and not self._unread("room"):
             return
         want = m.get("difficulty", "")
         if shown not in (None, m["map"]) or want in DIFFICULTIES and level not in (None, want):
             self.log.warning("menu: this is %s %s, not what we want -> out again", shown, level)
             self.mode_set = None
+            self._forget()
             return self._click("LEAVE this room", LEAVE_ROOM)
         if modifiers.wanted(self.cfg) is not None and not self.modifiers.done:
             if self.modifiers.opened and time.monotonic() - self.at < 4:   # it needs a moment to open

@@ -38,20 +38,30 @@ To use it: tab **Macro**, choose **Outskirts Skirmish**, and set up the first mi
 
 ## Install (once)
 
-1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) and tick **Add to PATH**.
-2. Install **Tesseract**, which reads the text on the screen. Open cmd and run `winget install UB-Mannheim.TesseractOCR`.
-3. On this page press **Code**, then **Download ZIP**, and unpack it into a folder of its own.
-4. Open cmd in that folder and run `py -m pip install -r requirements.txt`.
-5. Double-click **AOTR Macro.pyw** (Windows may show it as **AOTR Macro**, type Python File). If it does not open, open cmd in that folder and run `py gui.py`, which does the same.
+1. On this page press **Code**, then **Download ZIP**. Right-click the ZIP, press **Extract All**, and keep that folder.
+2. In the folder, double-click **Setup.bat**. It installs everything that is missing: Python, Tesseract (which reads the text on the screen) and the Python packages. If Windows says it protected your PC, press **More info**, then **Run anyway**. When it asks if Tesseract can make changes, press **Yes**.
+3. When it says **Done**, double-click **AOTR Macro.pyw** (Windows may show it as **AOTR Macro**, type Python File).
 
-For the desktop, right-click it and make a shortcut. The file itself has to stay in the folder.
+You can open **Setup.bat** with Notepad to see what it does. If something is missing later, just run it again.
+
+For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file itself has to stay in the folder.
 
 ## Before you start
 
 - In the game: **Hook Assist, Lock On and Nape Assist on**, transformation on slot 1, thunder spears.
 - Leave Roblox full screen or maximised, and don't cover it. Any screen size, shape and Windows display scaling is fine: when it starts, the macro looks how big Roblox is and where the game draws its bars and buttons there. It never changes the Roblox window.
 - Set up the first mission yourself (map, mode, difficulty, modifiers). The macro takes over once you are in the mission. Or turn on **Set up the first mission too** on the page **Mission** and press START in the lobby.
-- **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses 3 and 4 at once, walks forward for 3 seconds, transforms and steps back for half a second. It finds the boss by the red skull on him or the white diamond above him. As a titan it uses 5 once, 1 and 2 whenever they are ready and 3 when your own health is down to 60 %, and punches in between. For the second boss it leaves the titan form (4) and transforms again, if at least 60 % of the shift bar is left. When the bar is below 60 % already at the first boss, it leaves the game and joins again for a new raid (at most three times in a row; `raid_rejoin_below` in config.json, 0 = never). At the end it opens the chests, then FINISH and RETRY. Without a key it only opens the first chest. Which moves it uses, and whether it opens the chest that costs a key, can be set on the page **Fight**.
+- **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses your moves for the start at once, walks forward for 3 seconds, transforms and steps back for half a second. It finds the boss by the red skull on him or the white diamond above him. As a titan it uses the moves you chose, the healing move when your own health is down to 60 %, and punches in between. For the second boss it leaves the titan form (when you chose a key for that) and transforms again, if at least 65 % of the shift bar is left. When the bar is below 60 % already at the first boss, it leaves the game and joins again for a new raid (at most three times in a row; `raid_rejoin_below` in config.json, 0 = never). At the end it opens the chests, then FINISH and RETRY. Without a key it only opens the first chest. Which moves it uses, and whether it opens the chest that costs a key, can be set on the page **Fight**.
+
+## Choose your keys
+
+A fresh download has no skills or moves chosen, because everybody has other ones in other slots. Choose yours on the page **Fight** before the first start. Each number is a key the macro presses: key 2 uses whatever you have in slot 2 of the skill bar in the game.
+
+- **Skill combo**: the skills of your gear, used before you transform.
+- **Titan combo**: the moves of your titan, used after you transform.
+- **Female Titan Raid** has its own list: **Moves at the start** (gear), **Moves used all the time**, **Moves used once** and the **Healing move** (titan), and **Leave titan form**, the key that turns you back so that it can transform again for the second boss.
+
+An update keeps the keys you have.
 
 ## The window
 
@@ -67,6 +77,7 @@ The pages are on the left, and the status and the button START / STOP stay in si
 
 When Roblox loses the connection it presses Reconnect, selects slot A and goes back into the same mission
 (another slot: `rejoin_slot` in config.json).
+When Roblox closes by itself during a run, it opens the game again (at most three times in a row).
 A mission that is not done in time (Outskirts 4 minutes, Breach 6, Raid 8) is restarted: it closes Roblox, opens the game again and goes the
 same way (Settings > Restart after). On Outskirts it does so after 3 minutes already when the thunder spears ran out before the titan form
 (`restart_no_spears_seconds` in config.json, 0 = off).

@@ -448,7 +448,7 @@ class Tile(tk.Frame):
         if half.lower:
             Popup(half, [(r, r) for r in self.ranges], self.range_var.get(), self._new_range)
         else:
-            Popup(half, [(s, f"Slot {s}") for s in self.slots] + ([] if self.free else [(self.none, "Remove")]), self.slot.get(), self._new_slot)
+            Popup(half, [(s, f"Key {s}") for s in self.slots] + ([] if self.free else [(self.none, "Remove")]), self.slot.get(), self._new_slot)
 
     def _new_slot(self, value):
         self.slot.set(value)
