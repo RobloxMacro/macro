@@ -42,12 +42,10 @@ def small(frame):
     return cv2.resize(frame, (round(W * SMALL / H), SMALL), interpolation=cv2.INTER_AREA)
 
 
-def unroll(frame, up=0, fov=FOV, ppd=PPD):
-    """(contrast, mask): the picture in angles, without our own character, the bars and the objectives."""
+def shown(frame):
+    """1 where the picture shows the world, 0 at our own character, the bars and the objectives."""
     H, W = frame.shape[:2]
-    x, y = _grid(H, W, up, fov, ppd)
-    grey = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (0, 0), 3 * H / 1440)
-    use = np.ones_like(grey)
+    use = np.ones((H, W), np.uint8)
     for x0, x1, y0, y1 in ((0, 1, 0, .075), (0, 1, .75, 1), (.36, .64, .4, 1), (.82, 1, .14, .36)):
         use[int(y0 * H):int(y1 * H), int(x0 * W):int(x1 * W)] = 0
     seen = np.flatnonzero(frame[::8, :, 1].max(axis=0))     # black at the sides: the window is not that wide
@@ -57,6 +55,15 @@ def unroll(frame, up=0, fov=FOV, ppd=PPD):
         # Roblox's own performance bar is lower there, and the objectives are pasted in a bigger box (layout.py)
         use[:int(.1 * H)] = 0
         use[int(.13 * H):int(.36 * H), int(.79 * W):] = 0
+    return use
+
+
+def unroll(frame, up=0, fov=FOV, ppd=PPD):
+    """(contrast, mask): the picture in angles, without our own character, the bars and the objectives."""
+    H, W = frame.shape[:2]
+    x, y = _grid(H, W, up, fov, ppd)
+    grey = cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (0, 0), 3 * H / 1440)
+    use = shown(frame)
     grey = cv2.remap(grey, x, y, cv2.INTER_LINEAR).astype(np.float32)
     mask = cv2.remap(use, x, y, cv2.INTER_NEAREST).astype(np.float32)
     # how much brighter than its surroundings, compared to how much the surroundings vary: the same in fog and in sun
@@ -124,6 +131,60 @@ class Panorama:
         self.known = {}
 
 
+class Outline:
+    """The outline of the mountains against the sky: how far down (minus = up) it is at every angle, in compass_x.npz. The game
+    turns the clouds (10 degrees on 2026-12-28, and the panoramas did not fit any more) and draws others with other graphics
+    settings, but the mountains stay. Below the outline there is only even blue fog, above it the greyer sky."""
+    PPD = 4.0
+    TILTS = np.arange(-7, 7.01, .5)     # how many degrees up or down it may be from where it is expected
+
+    def __init__(self, path):
+        with np.load(path) as f:
+            self.yaw, self.down = f["yaw"], f["down"]
+        self.yaws = np.arange(SPAWN[0], SPAWN[1] + .01, .5)
+
+    def _edges(self, frame, up, fov):
+        """(edges, mask) in angles: how much bluer it is just below each point than just above it."""
+        H, W = frame.shape[:2]
+        x, y = _grid(H, W, up, fov, self.PPD)
+        blue = cv2.subtract(frame[..., 0].astype(np.int16), frame[..., 2].astype(np.int16)).astype(np.float32)
+        blue = cv2.remap(cv2.GaussianBlur(blue, (0, 0), 2.5 * H / 1440), x, y, cv2.INTER_LINEAR)
+        mask = cv2.erode(cv2.remap(shown(frame), x, y, cv2.INTER_NEAREST), np.ones((5, 5), np.uint8)).astype(np.float32)
+        step = round(.5 * self.PPD)
+        edges = np.zeros_like(blue)
+        edges[step:-step] = np.clip(blue[2 * step:] - blue[:-2 * step], -6, 6) / 6
+        return edges * mask, mask
+
+    def _search(self, frame, up, fov, yaws, tilts):
+        """[(score, share of the outline that is in the picture)] for every yaw and tilt."""
+        edges, mask = self._edges(frame, up, fov)
+        H, W = edges.shape
+        col = np.round((self.yaw[None] - yaws[:, None] + YAWS) * self.PPD).astype(int)          # yaw x outline
+        row = np.round((self.down[None] + UP + up + tilts[:, None]) * self.PPD).astype(int)          # tilt x outline
+        there = ((col >= 0) & (col < W))[:, None] & ((row >= 0) & (row < H))[None]
+        at = np.clip(row, 0, H - 1)[None], np.clip(col, 0, W - 1)[:, None]
+        seen = mask[at] * there
+        n = seen.sum(axis=2)
+        return np.where(n > 150, (edges[at] * there).sum(axis=2) / np.maximum(n, 1), -1)
+
+    def look(self, frame, up=LEVEL, fov=FOV):
+        """(degrees that we look too far right, how far down we look, score, how much better than anywhere else).
+        up = about how many degrees up the camera looks (minus = down)."""
+        if frame.shape[0] > 720:
+            frame = cv2.resize(frame, (round(frame.shape[1] * 720 / frame.shape[0]), 720), interpolation=cv2.INTER_AREA)
+        s = self._search(frame, up, fov, self.yaws, self.TILTS)
+        i, j = np.unravel_index(np.argmax(s), s.shape)
+        yaw, best = self.yaws[i], float(s[i, j])
+        margin = best - float(s[np.abs(self.yaws - yaw) > 3].max())
+        # once more and finer, now that we know how far up the camera looks. A camera that looks further down shows it higher up
+        real = up + self.TILTS[j]
+        yaws, tilts = yaw + np.arange(-1, 1.01, .125), np.arange(-1, 1.01, .125)
+        fine = self._search(frame, real, fov, yaws, tilts)
+        near = fine > fine.max() - .02
+        a, b = np.nonzero(near)
+        return float(yaws[a].mean()), float(-(real + tilts[b].mean())), float(fine.max()), margin
+
+
 class Compass:
     """The saved panoramas of a map. Their middle is the direction in which the boosts should go. The mountains are the same
     everywhere, but the clouds are not: with other graphics settings the game draws completely different ones. So there can
@@ -134,6 +195,8 @@ class Compass:
         paths = [stem + end] + ["%s_%d%s" % (stem, i, end) for i in range(2, 10)]
         self._all, self._fov = [Panorama(p) for p in paths if os.path.exists(p)], FLYING[0]
         self.maps = self._all       # only the right one, once it is known
+        self.outline = Outline(stem + ".npz") if os.path.exists(stem + ".npz") else None
+        self.outlined = False   # the last sure look was at the outline of the mountains, so the clouds are not to be trusted
         self.best = None        # the last look: (right, down, score, margin), however bad
 
     def _fit(self, picture, up, reach, maps, fov=FOV):
@@ -177,8 +240,15 @@ class Compass:
         yaw, pitch, score, margin, which = found
         self.best = yaw, pitch, score, margin
         if sure(found):
-            self.maps = [which]
+            self.maps, self.outlined = [which], False
             return yaw, pitch, score, True
+        if self.outline:
+            # a new mission starts about level, and levelling the camera ends 9 degrees down
+            seen = max((self.outline.look(frame, up) for up in (4 - LEVEL, -8 - LEVEL)), key=lambda r: r[2])
+            # the right place: .86 to 1.0 and at least .2 better, the wrong one .51 at most (24 pictures)
+            if seen[2] > .75 and seen[3] > .12 and abs(seen[1] - LEVEL) < reach:
+                self.outlined, self.best = True, (seen[0], seen[1] - LEVEL, seen[2], seen[3])
+                return self.best[:3] + (True,)
         return (yaw, pitch, score, False) if score > self._needs(which) - .06 and margin > .035 and abs(pitch) < 6 else None
 
     def look_up(self, frame, up):
@@ -186,6 +256,8 @@ class Compass:
         about -up. standing = the field of view is the one of the ground, so we do not fly any more.
         In the boost pictures of the night of 2026-12-22: at most 1 degree off, scores .49 to .74."""
         if not self.maps:
+            return None
+        if self.outlined:       # the clouds would turn us the wrong way, and in the air we hide most of the mountains ourselves
             return None
         best, picture = None, small(frame)
         for fov in sorted(FLYING, key=lambda v: v != self._fov):    # the one that fitted last time comes first
