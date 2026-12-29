@@ -25,9 +25,8 @@ PAGES = {                      # which buttons are there (centres) -> which page
 }
 OBJECTIVES, CREATE = (.4113, ROW), (.509, ROW)
 LEAVE_ROOM, START, MODE_BACK, MODIFIERS = (.4014, ROW), (.599, ROW), (.4113, ROW), (.5, ROW)
-PLAY, MISSIONS, RAIDS, GEAR_UP = (.873, .853), (.22, .58), (.409, .58), (.045, .077)
+PLAY, MISSIONS, RAIDS = (.873, .853), (.22, .58), (.409, .58)
 CREATE_RAID = (.4605, ROW)
-QUESTS = (.132, .077)
 TITLE_PLAY, LOBBY_CARD = (.5, .565), (.408, .5)
 REWARDS, REWARDS_ON = (.4113, .566), [.385, .553, .055, .026]  # the switch under REWARDS (luck rates): gold = on
 ARROWS = {-1: (.2595, .4475), 1: (.5635, .4475)}
@@ -386,8 +385,6 @@ class Menu:
 
     def on_lobby(self, frame):
         self.mode_set, self.rejoining = None, False
-        if self.clicks.get("PLAY", 0) >= 3 and time.monotonic() - self.last_new > 5:     # it stays grey: to another page and back
-            return self._click("QUESTS, because PLAY does nothing", QUESTS)
         light = _light(frame, PLAY_AREA)
         self._click("PLAY", PLAY, until=lambda f: _light(f, PLAY_AREA) < .75 * light)      # behind the open panel it is darker
         self.expect = "cards"
@@ -398,7 +395,12 @@ class Menu:
         self.safety.sleep(.4)
 
     def on_tab(self, frame):
-        self._click("GEAR UP", GEAR_UP)
+        """The tabs are there, but PLAY could not be read (2026-12-29: 27 clicks on GEAR UP, which was open already). After
+        joining and after LEAVE the lobby always opens on GEAR UP, so PLAY is pressed at its place, seen or not."""
+        self.mode_set = None
+        light = _light(frame, TABS_AREA)
+        self._click("PLAY, not seen", PLAY, until=lambda f: _light(f, TABS_AREA) < .75 * light)    # behind the open panel they are darker
+        self.expect = "cards"
 
     def on_roblox(self, frame):
         self.inp.tap("esc")
