@@ -42,6 +42,28 @@ def roblox_in_front(hwnd):
     return IS_WINDOWS and hwnd is not None and user32.GetForegroundWindow() == hwnd
 
 
+def covered(hwnd, x, y):
+    """Would a click on that place of the screen land in another window, like a notification of Windows? Those lie over the
+    game without taking it out of the front. Windows that let clicks through (our own strip) don't count.
+    Returns the kind and title of that window, or None."""
+    if not IS_WINDOWS or not hwnd:
+        return None
+    try:
+        u = ctypes.WinDLL("user32")     # of its own, so the types set here don't change it for the rest
+        u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [wintypes.POINT], ctypes.c_void_p
+        u.GetAncestor.argtypes, u.GetAncestor.restype = [ctypes.c_void_p, wintypes.UINT], ctypes.c_void_p
+        there = u.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+        top = u.GetAncestor(there, 2) or there if there else None       # GA_ROOT
+        if not top or top & 0xFFFFFFFF == hwnd & 0xFFFFFFFF:
+            return None
+        kind, title = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(80)
+        u.GetClassNameW(ctypes.c_void_p(top), kind, 80)
+        u.GetWindowTextW(ctypes.c_void_p(top), title, 80)
+        return "%s %s" % (kind.value or "?", title.value)
+    except Exception:
+        return None
+
+
 def to_front(hwnd):
     """Bring the window to the front. Windows only allows it right after a key press, so tap Alt first."""
     user32.keybd_event(0x12, 0, 0, 0)

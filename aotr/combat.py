@@ -133,6 +133,11 @@ class Combat:
         self._goal = None           # the one we were going to: (direction, when seen, killed so far)
         self._looked = 0, None, -99.0   # how far around we had looked when we had to stop, the best we saw, and when
         self._nowhere = 0           # boosts ahead because there was nobody anywhere
+        self._yaw_seen = self._pitch_seen = 0.0     # where the camera looked on the picture a far titan was looked for in
+        self._gear_ticks = -99.0, -99.0     # the last time the fight on the gear was going on, and since when without a break
+        self._rounds = 0        # Colossal: how often he looked all around and saw nobody
+        self._avoid = None      # Colossal: the way to one that he never got nearer to, (yaw, until when)
+        self._fixed = []        # and where on the screen it was: something that stays there wherever we look is no titan
         self._hunt_again = -99.0    # looking around for them again not before that
         self._near_rounds = 0       # how often one was near without anybody getting killed
         self._below_at = -99.0      # after the titan form: when we last saw a titan below us (or had no time to look yet)
@@ -1077,6 +1082,11 @@ class Combat:
         off = lambda t: abs(math.atan2(math.sin(t[0] - h["yaw"]), math.cos(t[0] - h["yaw"])))
         if not seen or titan and h["yaw"] is not None and min(map(off, seen)) >= math.radians(30):
             seen = [(*self._direction(x, y), 0.0) for x, y in vision.titan_marks(frame, titan)]
+        if titan and (self._avoid or self._fixed):
+            turn = lambda a: abs(math.degrees(math.atan2(math.sin(a), math.cos(a))))
+            bad = self._avoid[0] if self._avoid and time.monotonic() < self._avoid[1] else None
+            seen = [t for t in seen if not (bad is not None and turn(t[0] - bad) < 15) and not any(
+                turn(t[0] - self._yaw - x) < 1.5 and turn(t[1] - self._pitch - y) < 1.5 for x, y in self._fixed)]
         if h and h["yaw"] is not None:  # stay with the same one
             seen = [t for t in seen if off(t) < math.radians(30)]
             return min(seen, key=off) if seen else None
@@ -1107,6 +1117,7 @@ class Combat:
             self._look_at_pitch(level)
             self.safety.sleep(.15)
             return None
+        self._yaw_seen, self._pitch_seen = self._yaw, self._pitch
         t = self._far_titan(frame, titan)
         around = self._all_around() or titan and self.kills.left == 1   # the only one: no nearer one to look for
         if t is not None and h["yaw"] is None and t[1] < math.radians(self.c.get("hunt_sure_degrees", 9)) and not around:
@@ -1132,6 +1143,7 @@ class Combat:
             self.log.info("  there is one, %.0f degrees to the right and %.0f down%s", math.degrees(t[0] - self._yaw),
                           math.degrees(t[1]), "" if t[2] else " (only its mark)")
             log.save_frame(frame, "hunt", ext="jpg", keep=40)
+            h["gain"] = t[1], now       # how far down it was seen at most, and when that grew the last time
         h.update(yaw=t[0], down=t[1], seen=now, turns=0, best=None)
         self._goal = t[0], now, self.kills.done
         self._turn_to(t[0])
@@ -1143,13 +1155,20 @@ class Combat:
 
     def _walk_to_the_last(self, frame, now):
         """Colossal: walk to the titan that is left, then fight as usual."""
+        if self._hunt and now < self._hunt.get("aside", 0):
+            self._walk()
+            self.safety.sleep(.05)
+            return "hunt"
         t = self._look_for_it(frame, now, "Colossal", True)
         h = self._hunt
         if t is None:
             if self._all_around() and h["best"] is None:    # nobody: some steps ahead and look again
                 h["turns"] = 0
+                self._rounds += 1       # in a growing square, not on and on against the same rock or the end of the map
+                if self._rounds in (3, 5, 8, 11, 15):
+                    self._turn(math.radians(90), 0)
                 self._walk()
-                self.safety.sleep(1.5)
+                h["aside"] = now + 2.5
             return "hunt"
         if t[1] > math.radians(self.c.get("titan_near_degrees", 38)):
             self._hunt, self._feet_at = None, now
@@ -1157,6 +1176,18 @@ class Combat:
             self._look_at_pitch(math.radians(52))
             self.safety.sleep(.1)
             return "hunt"
+        if t[1] > h["gain"][0] + math.radians(2.5):
+            h["gain"] = t[1], now
+        elif now - h["gain"][1] > self.c.get("titan_stuck_seconds", 20):
+            # 2026-12-29: in 4 of 5 missions that took too long he walked the same way for more than a minute, until the titan
+            # form was over. Something is in the way, or it is no titan: some steps to the side, then look for one elsewhere
+            self.log.info("  not getting any nearer to it -> to the side, and looking elsewhere")
+            log.save_frame(frame, "hunt_stuck", ext="jpg", keep=20)
+            self._avoid = t[0], now + 25
+            self._fixed.append((t[0] - self._yaw_seen, t[1] - self._pitch_seen))
+            self._goal = None
+            h.update(yaw=None, best=None, turns=0, aside=now + self.c.get("titan_aside_seconds", 4))
+            self._turn(math.radians(90), 0)
         self._walk()
         self.safety.sleep(.05)
         return "hunt"
@@ -1595,12 +1626,14 @@ class Combat:
         3. only then backflip.
         Nothing else is a reason for a backflip, except really being about to land between the titans."""
         now = time.monotonic()
+        last, since = self._gear_ticks
+        self._gear_ticks = now, since if now - last < 2 else now
         self._track_height(now)
         if self._want_gather():
             return self._gather_on(frame)
         if self._gas_gone is not None and now - self._gas_gone > 1 and not self._shift_due:
             return self._on_the_ground(frame, spears, now)
-        did = self._rise(now) or self._off_the_ground(now)
+        did = self._rise(now) or self._off_the_ground(now) or self._off_the_roof(now)
         if did:
             return did
         if self._last_ones():
@@ -2032,6 +2065,17 @@ class Combat:
         self._let_go_hooks()
         self._face_the_heap()
         return self._boost_up("on the ground (%.0f high): looking up and boosting" % self._dist, self.c.get("escape_degrees", 65))
+
+    def _off_the_roof(self, now):
+        """After the titan form: standing on something high (2026-12-29 13:48: 156 above the ground for 67 s, until the mission
+        was given up). We never come down there, so no backflip, and only after a backflip it looks for the last ones.
+        In the air it takes no more than about 5 s from one backflip to the next."""
+        quiet = now - max(self._boosted_at, self._flipped_at, self._fired_at, self._gear_ticks[1])
+        if self._beat is not None or self._hunt is not None or self._shift_due or not self._gas_ok or not self._last_ones() \
+                or quiet < (6 if self._nobody_below(now, 3) else 15):
+            return None
+        self._let_go_hooks()
+        return self._boost_up("nothing happens up here for %.0f s, we must be standing on something -> boosting off" % quiet, 40)
 
     def _boost_up(self, why, up=None):
         """A boost out of the fight, where the camera otherwise looks straight down. The game keeps pushing us to where the
