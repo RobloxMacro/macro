@@ -2,6 +2,7 @@
 2026-12-22: not done after 4 minutes -> leave, join again, then the same way as after a lost connection).
 Leaving = closing the Roblox window, joining = a Roblox link, as if you had clicked Play on the website."""
 import os
+import socket
 import subprocess
 import time
 
@@ -18,6 +19,15 @@ def possible():
     import winreg
     try:
         winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "roblox"))
+        return True
+    except OSError:
+        return False
+
+
+def online(host="www.roblox.com", port=443, seconds=3):
+    """Does the internet work, as far as Roblox? Without it a newly opened game would be no better than the old one."""
+    try:
+        socket.create_connection((host, port), seconds).close()
         return True
     except OSError:
         return False

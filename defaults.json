@@ -128,7 +128,7 @@
     "rejoin": true,
     "rejoin_minutes": 30,
     "rejoin_slot": "A",
-    "rejoin_comment": "When Roblox says Disconnected: press Reconnect (again and again for rejoin_minutes), then SELECT under the slot rejoin_slot, PLAY, NO to the tutorial, LOBBY and through the menu into the same mission. It stops instead when you were kicked or logged in on another device.",
+    "rejoin_comment": "When Roblox says Disconnected: press Reconnect (again and again for rejoin_minutes; when it does not help although the internet works, Roblox is closed and the game opened again), then SELECT under the slot rejoin_slot, PLAY, NO to the tutorial, LOBBY and through the menu into the same mission. It stops instead when you were kicked or logged in on another device.",
     "restart_minutes": 4,
     "place_id": 13379208636,
     "restart_comment": "A mission that is not done after restart_minutes: close Roblox, open the game place_id again, then the same way as after a lost connection. 0 = never. Remembered per macro.",
