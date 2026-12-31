@@ -11,7 +11,7 @@ import time
 import cv2
 import numpy as np
 
-from . import log, modifiers, slots, vision
+from . import layout, log, modifiers, slots, vision
 from .looks import Looks
 from .inputs import RobloxNotInFront
 
@@ -89,6 +89,32 @@ def dialog(frame):
     for y in np.arange(.5, .72, .005):
         if len(_same(gold_buttons(frame, y, .0742), (.4527, .5473))) == 2:
             return float(y) + .006
+    return None
+
+
+CLOSE_AREA = [.9, .09, .1, .14]        # top right, below the tabs
+
+
+def close_button(frame):
+    """Middle of the gold X that closes the page over the lobby (Daily Rewards, sometimes there after joining), or None. It
+    is looked for, because its place depends on the shape of the window. The X of the game modes is further left."""
+    H, W = frame.shape[:2]
+    x0, y0, x1, y1 = vision.region_px(frame.shape, CLOSE_AREA)
+    mask = layout.gold(frame[y0:y1, x0:x1])
+    for line in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(line)
+        if not .032 * H < h < .085 * H or not .87 < w / h < 1.15:
+            continue
+        box, e = mask[y:y + h, x:x + w] > 0, max(3, h // 12)
+        sides = box[:e].any(axis=0), box[-e:].any(axis=0), box[:, :e].any(axis=1), box[:, -e:].any(axis=1)
+        a, b = int(.2 * h), int(.2 * w)
+        inside, corners = box[a:h - a, b:w - b], []
+        n, m = inside.shape
+        middle = inside[int(.35 * n):int(.65 * n), int(.35 * m):int(.65 * m)].mean()
+        for part in (inside[:n // 4, m // 3:-(m // 3)], inside[-(n // 4):, m // 3:-(m // 3)]):    # above and below the crossing: nothing
+            corners.append(part.mean())
+        if min(s.mean() for s in sides) > .85 and middle > .25 and max(corners) < .12:
+            return (x0 + x + w / 2) / W, (y0 + y + h / 2) / H
     return None
 
 
@@ -170,6 +196,8 @@ class Menu:
         name = page(frame)
         if name:
             return name
+        if not self.started and _light(frame, TABS_AREA) > 100 and close_button(frame):
+            return "daily"
         if vision.hud_visible(frame) and (self.started or vision.mission_loaded(frame, self.cfg)):
             return "mission"
         if float(frame[::16, ::16].mean()) < 4:
@@ -388,6 +416,10 @@ class Menu:
         light = _light(frame, PLAY_AREA)
         self._click("PLAY", PLAY, until=lambda f: _light(f, PLAY_AREA) < .75 * light)      # behind the open panel it is darker
         self.expect = "cards"
+
+    def on_daily(self, frame):
+        """The Daily Rewards lie over the lobby: close them, then PLAY is there."""
+        self._click("X of the Daily Rewards", close_button(frame), until=lambda f: close_button(f) is None)
 
     def on_notice(self, frame):
         """"This modifier cannot be disabled!" It goes away by itself."""
