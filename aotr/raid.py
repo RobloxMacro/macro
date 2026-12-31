@@ -25,6 +25,9 @@ GONE = .5           # the bars are away this long without a transformation: a cu
 PRESS_EVERY = .06   # a move is pressed this often until its slot shows the cooldown ...
 PRESS_FOR = 1.8     # ... but not longer than this (3 s for the transformation, which takes a while to begin)
 CHEST_TRIES = {"left": 3, "right": 2}       # clicks on the same OPEN. The one on the right does nothing without a key
+NEAR = 100          # the number under the crosshair with the boss right in front of us: 50 to 100 (recording of 2026-12-27)
+FAR = 120           # ... from here on it is something behind him or the ground before him
+SURE = .65          # a number has to fit this well. Of 73 such readings none was on the wrong side of NEAR and FAR
 LATE_FOR = 4        # the healing move is pressed for up to this long: while the boss holds us down the game takes no move at all
 LOW_FOR = 1.5       # the shift bar has to be too low for this long, not only in a flash
 
@@ -39,6 +42,10 @@ class Puncher:
         self._idle.set()
         self._thread = None
         self.count = 0
+
+    @property
+    def active(self):
+        return self._on.is_set()
 
     def on(self):
         if self._thread is None or not self._thread.is_alive():
@@ -92,6 +99,10 @@ class Raid(Combat):
         self.looting = False        # the chests are there: the fight is over
         self._chest = {"clicks": {}, "at": -99.0, "since": None, "finish": 0}
         self._boss = None, -99.0    # health of the boss, and when it was read
+        self._number = None, -99.0      # the number under the crosshair, and when it was read
+        self._far = 0               # looks in a row that said: he is out of reach
+        self._far_at = None         # ... and since when
+        self._told_far = -99.0
         self._mark, self._hit_at = 1.0, -99.0   # his health when it last fell, and when that was
         self._fought = False        # the boss was there in this raid
         self._cutscene = False      # a cutscene is running or was just skipped
@@ -525,6 +536,25 @@ class Raid(Combat):
             return "boost"
         return "fly"
 
+    # -- how far away he is ------------------------------------------------------------
+    def _measure(self, frame, now):
+        """The game writes under the crosshair how far away the thing there is, our own body not counted."""
+        number, sure = vision.crosshair_distance(frame)
+        if number is not None and sure >= SURE:
+            self._number = number, now
+
+    def _in_reach(self, there, now):
+        """Is the boss close enough for a punch? From two things: the number under the crosshair, and how big his skull is.
+        The number alone is not enough, because he can stand next to the crosshair. The skull alone neither: it grows a moment
+        later than he comes, and from .7 to .8 he can be right there or a few steps away."""
+        x, y, size = there
+        number = self._number[0] if now - self._number[1] < .3 else None
+        if number is not None and number <= NEAR:
+            return True
+        if number is not None and number > FAR and size < .85 and abs(x - .5) < .06 and y < .45:
+            return False        # he stands above the crosshair, and what is under it is already further away than an arm
+        return size >= self.c.get("raid_punch_size", .7) or size >= self.c.get("raid_reach_titan", .6) and now - self._hit_at < .8
+
     # -- as a titan ------------------------------------------------------------------
     def _as_titan(self, frame, now):
         c = self.c
@@ -592,19 +622,31 @@ class Raid(Combat):
                 self._turn(0, .5 * math.atan((y - .5) * frame.shape[0] / focal(frame.shape[0])))
         else:
             size = self._skull[2]
+        if there:       # one look can be wrong, two in a row are not
+            self._measure(frame, now)
+            self._far = 0 if self._in_reach(there, now) else self._far + 1
+            self._far_at = self._far_at or now if self._far else None
+        far = self._far >= 2 or self._far == 1 and not self.puncher.active
+        if far and size >= c.get("raid_punch_size", .7) and now - self._far_at > 4:
+            far = False         # that long on the way to him and his skull is big: he is here after all
         # the skull tells only roughly how far away he is: as long as the punches do nothing, closer
-        if size < c.get("raid_close_titan", .68) or size < .95 and now - self._hit_at > 2:
+        if far or size < c.get("raid_close_titan", .68) or size < .95 and now - self._hit_at > 2:
             self._walk()
         elif self.k["forward"] in self.inp.held:
             self.inp.up(self.k["forward"])
         if size >= c.get("raid_reach_titan", .6):
-            near = size >= c.get("raid_close_titan", .68) or now - self._hit_at < 1.5
+            near = not far and (size >= c.get("raid_close_titan", .68) or now - self._hit_at < 1.5)
             key = self._next_move(frame, now, near)
             if key:
                 self._begin(key, now)
                 return "titan_attack"
-            self.puncher.on()
-            return "titan_attack"
+            if not far:
+                self.puncher.on()
+                return "titan_attack"
+            if now - self._told_far > 10:
+                self._told_far = now
+                self.log.info("the boss is out of reach (skull %.2f, number %s) -> closer, no punches", size,
+                              "?" if now - self._number[1] >= .3 else "%.0f" % self._number[0])
         self.puncher.off()
         return "aim"
 

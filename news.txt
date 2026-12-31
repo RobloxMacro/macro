@@ -1,1 +1,1 @@
-When the Daily Rewards are open after joining again, the macro closes them with the X and then presses PLAY.
+In a raid the titan only punches when the boss is close enough, and walks up to him otherwise. When the Daily Rewards are open after joining again, the macro closes them with the X and then presses PLAY. It no longer clicks a Windows notification that lies over PLAY, and it gets unstuck faster while looking for the last titans.

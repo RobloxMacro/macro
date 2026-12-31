@@ -26,6 +26,7 @@ PAGES = {                      # which buttons are there (centres) -> which page
 OBJECTIVES, CREATE = (.4113, ROW), (.509, ROW)
 LEAVE_ROOM, START, MODE_BACK, MODIFIERS = (.4014, ROW), (.599, ROW), (.4113, ROW), (.5, ROW)
 PLAY, MISSIONS, RAIDS = (.873, .853), (.22, .58), (.409, .58)
+PLAY_SPOTS = (.772, .853), (.873, .943), (.873, .77), PLAY      # ends of the button that a notification of Windows may leave free
 CREATE_RAID = (.4605, ROW)
 TITLE_PLAY, LOBBY_CARD = (.5, .565), (.408, .5)
 REWARDS, REWARDS_ON = (.4113, .566), [.385, .553, .055, .026]  # the switch under REWARDS (luck rates): gold = on
@@ -154,6 +155,7 @@ class Menu:
         self.modifiers.begin()
         self.seen, self.unread, self.blind = None, 0, 0
         self.clicks = {}           # what was clicked how often since the last new page
+        self.hidden = False        # a window of something else is over the button we want
         self.at = -99.0
         self.words_before = None   # how the words of this page looked in the last picture
         self.expect = None         # the page that the last click should open: looked for first
@@ -260,6 +262,14 @@ class Menu:
     def _click(self, what, point, wait=1.2, sure=False, until=None):
         """One click, then the cursor goes away from the buttons and the page gets time to change: wait seconds, or only
         until a test says of two pictures in a row that it has changed."""
+        over = self.inp.covered(*point)
+        if over:        # never click on a notification (2026-12-29: an advert of the browser over PLAY)
+            if not self.hidden:
+                self.log.info("menu: another window covers %s (%s), waiting until it is gone", what, over)
+            self.hidden = True
+            self.last_new = time.monotonic()        # menu_seconds still ends this
+            return self.safety.sleep(.5)
+        self.hidden = False
         n = self.clicks[what] = self.clicks.get(what, 0) + 1
         if n == 3 and self.layout and self.layout.words(self.reader):   # nothing happens: maybe the button is elsewhere
             self.inp.capture.grab()
@@ -411,10 +421,14 @@ class Menu:
     def on_server(self, frame):
         self._click("LOBBY", LOBBY_CARD, 4)
 
+    def _play_spot(self, *spots):
+        """The first of these places on PLAY that nothing covers."""
+        return next((p for p in spots if not self.inp.covered(*p)), spots[0])
+
     def on_lobby(self, frame):
         self.mode_set, self.rejoining = None, False
         light = _light(frame, PLAY_AREA)
-        self._click("PLAY", PLAY, until=lambda f: _light(f, PLAY_AREA) < .75 * light)      # behind the open panel it is darker
+        self._click("PLAY", self._play_spot(PLAY, *PLAY_SPOTS), until=lambda f: _light(f, PLAY_AREA) < .75 * light)      # behind the open panel it is darker
         self.expect = "cards"
 
     def on_daily(self, frame):
@@ -428,10 +442,13 @@ class Menu:
 
     def on_tab(self, frame):
         """The tabs are there, but PLAY could not be read (2026-12-29: 27 clicks on GEAR UP, which was open already). After
-        joining and after LEAVE the lobby always opens on GEAR UP, so PLAY is pressed at its place, seen or not."""
+        joining and after LEAVE the lobby always opens on GEAR UP, so PLAY is pressed at its place, seen or not. Mostly a
+        notification of Windows covers it, so at its left end first."""
         self.mode_set = None
         light = _light(frame, TABS_AREA)
-        self._click("PLAY, not seen", PLAY, until=lambda f: _light(f, TABS_AREA) < .75 * light)    # behind the open panel they are darker
+        first = self.clicks.get("PLAY, not seen", 0) % 3 < 2       # the middle too, in case the end takes no click
+        spot = self._play_spot(*(PLAY_SPOTS if first else (PLAY, *PLAY_SPOTS)))
+        self._click("PLAY, not seen", spot, until=lambda f: _light(f, TABS_AREA) < .75 * light)    # behind the open panel they are darker
         self.expect = "cards"
 
     def on_roblox(self, frame):
