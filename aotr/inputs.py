@@ -149,6 +149,14 @@ class Input:
         _mouse_event(MOUSEEVENTF_LEFTUP)
         return True
 
+    def covered(self, fx, fy):
+        """Is something else in front of the game there, like a notification of Windows? Then a click would go to that.
+        Returns what it is, or None."""
+        if self.dry_run or not self.capture.rect:
+            return None
+        from .capture import covered
+        return covered(self.capture.hwnd, *self.capture.to_screen(fx, fy))
+
     def point_at(self, fx, fy):
         """Only put the cursor there."""
         self._gate()
