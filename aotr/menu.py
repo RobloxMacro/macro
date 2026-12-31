@@ -11,7 +11,7 @@ import time
 import cv2
 import numpy as np
 
-from . import layout, log, modifiers, slots, vision
+from . import capture, layout, log, modifiers, rejoin, slots, vision
 from .looks import Looks
 from .inputs import RobloxNotInFront
 
@@ -93,6 +93,7 @@ def dialog(frame):
     return None
 
 
+RECONNECTS = 3          # so often Reconnect is pressed before the game is opened again (2 more each time that did not help)
 CLOSE_AREA = [.9, .09, .1, .14]        # top right, below the tabs
 
 
@@ -137,6 +138,8 @@ class Menu:
         self.cfg, self.inp, self.safety, self.reader, self.offline = cfg, inp, safety, reader, offline
         self.log = log.get()
         self.layout = getattr(getattr(inp, "capture", None), "layout", None)
+        self.lost_first = None     # the same, but it goes on while the game is opened again
+        self.reopened = 0          # how often that was done since then
         self.lost = None           # since when the connection is gone, until a page of the game is there again
         self.looks = Looks()       # how the words look: comparing is much faster than reading
         self.modifiers = modifiers.Modifiers(self)
@@ -339,7 +342,7 @@ class Menu:
                 self.began = now
             else:
                 self.log.info("menu: back in the game after %.0f s", now - self.lost)
-                self.lost, self.rejoins = None, 0
+                self.lost, self.rejoins, self.lost_first, self.reopened = None, 0, None, 0
         patience = m.get("rejoin_page_seconds", 240) if self.lost else m.get("menu_page_seconds", 90)
         if now - self.last_new > patience and name != "offline" or now - self.began > m.get("menu_seconds", 300) \
                 or max(self.clicks.values(), default=0) > 8:
@@ -369,29 +372,50 @@ class Menu:
 
     def on_offline(self, frame):
         """Roblox's box "Disconnected": Reconnect. As long as the internet is gone it comes back, so wait longer each
-        time. Returns why it gives up, or None."""
+        time. When that does not help although the internet works, it is this one server that does not answer: Reconnect
+        only ever asks the same one again (2026-12-31, error 279 after a RETRY: 32 times in 30 minutes). A game that is
+        opened anew gets another one. Returns "reopen" for that, why it gives up, or None."""
         now, box = time.monotonic(), self.offline.last
         if self.lost is None:
             self.lost, self.at = now, -99.0
+        if self.lost_first is None:
+            self.lost_first, self.reopened = self.lost, 0
         self.rejoining = True
         if box["button"]:
             self.last_new = now
         self.started, self.in_menu, self.mode_set, self.clicks = False, True, None, {}
         if box["stay_out"]:
             return "kicked or logged in somewhere else, so it does not rejoin by itself. Roblox says: %s" % box["text"]
-        if now - self.lost > 60 * self.cfg["mission"].get("rejoin_minutes", 30):
-            return "no connection for %.0f minutes" % ((now - self.lost) / 60)
+        if now - self.lost_first > 60 * self.cfg["mission"].get("rejoin_minutes", 30):
+            return "no connection for %.0f minutes" % ((now - self.lost_first) / 60)
         if box["button"] is None:
+            if now - self.last_new > 20 and self._reopen("there is no Reconnect button"):
+                return "reopen"
             if now - self.last_new > 60:
                 return "no Reconnect button in the box: %s" % box["text"]
             self.safety.sleep(.5)
         elif now - self.at >= (2, 10, 20, 40, 60)[min(self.rejoins, 4)]:
+            if self.rejoins >= RECONNECTS + 2 * self.reopened and self._reopen("Reconnect did not help %d times" % self.rejoins):
+                return "reopen"
             self.rejoins += 1
             self.log.info("menu: %s (try %d)", box["text"], self.rejoins)
             self._click("Reconnect", box["button"], 2, sure=True)
         else:
             self.safety.sleep(.5)
         return None
+
+    def _reopen(self, why):
+        """Should the game be closed and opened again?"""
+        if not rejoin.possible():
+            return False
+        if not rejoin.online():
+            self.log.info("menu: %s, but the internet is gone, so it goes on waiting", why)
+            return False
+        if capture.IS_WINDOWS and not capture.roblox_in_front(self.inp.capture.hwnd):
+            raise RobloxNotInFront()        # you are doing something else right now
+        self.log.warning("menu: %s -> closing Roblox and opening the game again", why)
+        self.reopened += 1
+        return True
 
     def on_end(self, frame):
         if time.monotonic() - self.at > 6:  # the way to the lobby takes a few seconds
