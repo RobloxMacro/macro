@@ -1,1 +1,1 @@
-The macro no longer gets stuck clicking GEAR UP in the lobby. It presses PLAY right away, also when it can't see the button clearly. Press Start while you are on GEAR UP.
+When the Daily Rewards are open after joining again, the macro closes them with the X and then presses PLAY.
