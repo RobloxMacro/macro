@@ -255,6 +255,10 @@ class Runner:
             self._reloading = now if self.menu.started else None
             self.state_since = now
             self._enter("IN_MISSION")
+        elif said == "reopen":
+            log.save_frame(frame, "offline", ext="jpg", keep=10)
+            self._joins = 0
+            self._join_again()
         elif said == "stuck" and self.menu.rejoining and self._joins < 3 and rejoin.possible():
             log.save_frame(frame, "fail_MENU")
             self.log.warning("joining does not go on -> opening the game once more")

@@ -65,15 +65,22 @@ class Offline:
     # -- reading it --------------------------------------------------------------
     def _find(self, frame, box):
         H, W = frame.shape[:2]
+        floating = box is not None
         if box is None:
             x0, y0, x1, y1 = self._middle(frame.shape)
             box = [x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H]
         words = self.reader.words(frame, box)
         said = [w for w, _, _ in words]
-        if sum(vision._hit(k, said) for k in WORDS) < 2:
-            return None
         text = " ".join(dict.fromkeys(said))
         code = re.search(r"CODE\W*(\d{3})\b", text) or re.search(r"\b(2[5-9]\d|5\d\d|7[67]\d)\b", text)
+        if sum(vision._hit(k, said) for k in WORDS) < 2:
+            # Roblox writes it in the language of the player: then the number and the white button have to do
+            white = floating and code and self._white(frame, box)
+            if not white:
+                return None
+            if code.group(1) not in STAY_OUT:
+                x, y, w, h = max(white, key=lambda b: b[1])     # a bold title can look like one too
+                return dict(text=text, code=code.group(1), stay_out=False, button=(x + w / 2, y + h / 2))
         code = code.group(1) if code else None
         stay_out = code in STAY_OUT or vision._hit("KICKED", said) or "SAME" in said and vision._hit("ACCOUNT", said)
         return dict(text=text, code=code, stay_out=bool(stay_out), button=self._button(frame, box, words))
@@ -89,16 +96,24 @@ class Offline:
             if at:
                 return max(at)[1], max(at)[0]
         # the filled (white) button on its own
+        for part in self._white(frame, box):
+            said = [t for t, _, _ in self.reader.words(frame, part)]
+            if any(vision._hit(name, said) for name in BUTTONS):
+                return part[0] + part[2] / 2, part[1] + part[3] / 2
+        return None
+
+    @staticmethod
+    def _white(frame, box):
+        """The filled (white) buttons in there, as window fractions [x, y, w, h]."""
+        H, W = frame.shape[:2]
         x0, y0, x1, y1 = vision.region_px(frame.shape, box)
+        out = []
         light = (frame[y0:y1, x0:x1].min(axis=2) > 150).astype(np.uint8)
         light = cv2.morphologyEx(light, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
         for x, y, w, h, a in cv2.connectedComponentsWithStats(light)[2][1:]:
             if w > 60 and 20 < h < 110 and w > 1.6 * h and a > .7 * w * h:
-                part = [(x0 + x) / W, (y0 + y) / H, w / W, h / H]
-                said = [t for t, _, _ in self.reader.words(frame, part)]
-                if any(vision._hit(name, said) for name in BUTTONS):
-                    return part[0] + part[2] / 2, part[1] + part[3] / 2
-        return None
+                out.append([(x0 + x) / W, (y0 + y) / H, w / W, h / H])
+        return out
 
     def read(self, frame, box=None):
         self.last = self._find(frame, box)
