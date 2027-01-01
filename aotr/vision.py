@@ -443,6 +443,65 @@ def _best_number(frame, around=None, place=None):
 _TINT = np.interp(np.arange(1300), (0, 126, 650, 815, 950, 1150), (-.5, -.5, .1, .48, .72, 1.0)).astype(np.float32)
 
 
+_CROSS = np.zeros((41, 41), np.uint8)
+_CROSS[4:15, 19:22] = _CROSS[26:37, 19:22] = _CROSS[19:22, 4:15] = _CROSS[19:22, 26:37] = 255
+
+
+def crosshair_in_middle(frame):
+    """0..1: how surely the crosshair stands right in the middle of the window. It does with shift lock on; without, it
+    follows the mouse (2026-12-31 18:11). None = the picture is too small to tell."""
+    H, W = frame.shape[:2]
+    if H < 1300:
+        return None
+    part = frame[H // 2 - 24:H // 2 + 25, W // 2 - 24:W // 2 + 25].min(axis=2)
+    hat = np.minimum(cv2.morphologyEx(part, cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8)), 60)
+    return max(0.0, float(cv2.matchTemplate(hat, _CROSS, cv2.TM_CCOEFF_NORMED).max()))
+
+
+def crosshair_elsewhere(frame):
+    """Does the crosshair stand somewhere else than in the middle? Then shift lock is off, surely."""
+    H, W = frame.shape[:2]
+    if (crosshair_in_middle(frame) or 1) > .28:
+        return False
+    hat = np.minimum(cv2.morphologyEx(frame[int(.05 * H):int(.78 * H)].min(axis=2), cv2.MORPH_TOPHAT, np.ones((7, 7), np.uint8)), 200)
+    return float(cv2.matchTemplate(hat, _CROSS, cv2.TM_CCOEFF_NORMED).max()) > .72     # found .79, everything else up to .66
+
+
+MARKS = [False]     # Shiganshina: the marks and icons over the titans can cover the number (set by the fight)
+
+
+def _through_marks(roi, bank, h, w):
+    """How well every number (N/A first) fits when marks over titans and the icons of their modifiers lie around and behind it.
+    The number is drawn on top of them, bright all over, and the marks are pure white: those count nothing. None = no marks
+    there. (Run of 2026-12-31 18:41: nothing could be read for 5 s with 14 titans below, and the backflip came at 43.)"""
+    low = roi.min(axis=2)
+    white = low > 246
+    colour = roi.max(axis=2).astype(np.int16) - low > 110
+    if white.mean() < .03 and colour.mean() < .12:
+        return None
+    use = (1 - cv2.dilate(white.astype(np.uint8), np.ones((3, 3), np.uint8))).astype(np.float32)
+    hat = np.minimum(cv2.morphologyEx(low, cv2.MORPH_TOPHAT, np.ones((5, 5), np.uint8)), 45).astype(np.float32)
+    bright = np.clip((low.astype(np.float32) - 140) / 70, 0, 1)
+    square = _NUMBERS.get("square")
+    if square is None or square[0] is not bank:
+        square = _NUMBERS["square"] = bank, bank * bank
+    best = np.full(len(bank), -1.0, np.float32)
+    for dy, dx in ((6, 6), (6, 5), (6, 7), (5, 6), (7, 6)):
+        m = use[dy:dy + h, dx:dx + w].ravel()
+        n = float(m.sum())
+        if n < .35 * h * w:
+            continue
+        mean = bank @ m / n
+        size = np.sqrt(np.maximum(square[1] @ m - mean * mean * n, .15))
+        fit = np.zeros(len(bank), np.float32)
+        for look in (hat, bright):
+            v = look[dy:dy + h, dx:dx + w].ravel()
+            v = (v - float((v * m).sum()) / n) * m
+            fit += .5 * (bank @ v) / (size * (float(np.linalg.norm(v)) + 1e-3))
+        best = np.maximum(best, fit)
+    return best if best.max() > .2 else None
+
+
 def crosshair_fits(frame):
     """(left, right, far): how well every number from 0 to 1299 fits what stands left and right below the crosshair, or None
     when there is no number. right = white, how far away the thing under the crosshair is. left = coloured (green = near,
@@ -477,6 +536,10 @@ def crosshair_fits(frame):
         else:
             hat = np.minimum(cv2.morphologyEx(_white(roi), cv2.MORPH_TOPHAT, k), 45).astype(np.float32)
             fit = (bank @ _looks(hat, h, w, 1e-3)).max(1)
+            marks = _through_marks(roi, bank, h, w) if MARKS[0] and fit.max() < .55 else None
+            if marks is not None:
+                out.append(marks[1:])
+                continue
             far = fit[0] == fit.max() and fit[0] >= .4
             out.append(fit[1:] if fit.max() >= .3 and fit[0] < fit.max() else None)
     return out[0], out[1], bool(far)
@@ -726,6 +789,22 @@ def skin_below(frame):
     return False
 
 
+def titans_below(frame):
+    """Shiganshina, camera steeply down and outside the wall: does anybody stand below us? Like skin_below, but our purple
+    glow does not count (with high graphics it looked like skin). On the player's pictures of 2026-12-31 the largest spot was
+    .4 to 14 thousandths of the picture above titans, and up to .2 above the wall and the empty ground."""
+    H, W = frame.shape[:2]
+    small = cv2.resize(frame, (W // 4, H // 4), interpolation=cv2.INTER_AREA)
+    h, w = small.shape[:2]
+    top = int(.1 * h)
+    lab = cv2.cvtColor(small[top:int(.76 * h)], cv2.COLOR_BGR2LAB).astype(np.int16)
+    red, warm = (lab[..., i] - int(np.median(lab[::3, ::3, i])) for i in (1, 2))
+    mask = cv2.morphologyEx(((red >= 3) & (warm >= 3) & (red + warm >= 8)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    n, _, st, cen = cv2.connectedComponentsWithStats(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)))
+    return any(st[i][4] >= .00035 * w * h and .1 < cen[i][0] / w < .8 for i in range(1, n)
+               if not (.43 < cen[i][0] / w < .53 and .56 < (cen[i][1] + top) / h < .74))
+
+
 def _clumps(m, e, body, H, W):
     """Titans in a heap share one outer line, and inside it are more lines (arms, legs, glowing cracks), so
     looking for clean enclosed areas misses them. Here: everything inside the OUTER line counts as one."""
@@ -909,6 +988,58 @@ def titan_marks(frame, middle=False):
             continue
         out.append((fit, fx, fy))
     return [(x, y) for _, x, y in sorted(out, reverse=True)]
+
+
+def _tag(w):
+    """The mark over a titan as the game draws it on a big screen, w pixels wide: a white diamond with a V below it."""
+    fine, k = 8, w / 18
+    wide, high = round(24 * k), round(34 * k)
+    at = lambda *points: np.array([(int((wide / 2 + x * k) * fine), int((12 + y) * k * fine)) for x, y in points])
+    img = np.zeros((high * fine, wide * fine), np.uint8)
+    cv2.polylines(img, [at((0, -7.6), (7.6, 0), (0, 7.6), (-7.6, 0))], True, 255, max(1, int(2.6 * k * fine)), cv2.LINE_AA)
+    cv2.polylines(img, [at((-7.5, 11), (0, 18.5), (7.5, 11))], False, 255, max(1, int(2.3 * k * fine)), cv2.LINE_AA)
+    return cv2.resize(img, (wide, high), interpolation=cv2.INTER_AREA)
+
+
+_TAGS = {}
+
+
+def titan_tags(frame):
+    """[(x, y)] window fractions of the marks over the titans, the surest first. Drawn over everything, also through fog, our
+    own character and from 500 high, so it is the best way to find the last ones in Shiganshina. With the V below the
+    diamond it is so clear that brightness does not matter (54 pictures of 2026-12-31: in all of the fight with titans in
+    sight at least one, except in an explosion, and nothing else over .64). About 30 ms."""
+    H, W = frame.shape[:2]
+    if H not in _TAGS:
+        k = H / 1440
+        _TAGS[H] = [_tag(w * k / 2) for w in (14, 20)], [_tag(w * k) for w in (12, 13.5, 15, 16.5, 18, 20, 22, 24)]
+    rough, exact = _TAGS[H]
+    y0 = int(.075 * H)
+    pale = frame[y0:int(.78 * H)].min(axis=2)
+    half = cv2.resize(pale, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    maybe = []
+    for tag in rough:
+        like = cv2.matchTemplate(half, tag, cv2.TM_CCOEFF_NORMED)
+        ys, xs = np.where((like >= .45) & (like == cv2.dilate(like, np.ones((7, 7), np.uint8))))
+        maybe += [(float(like[y, x]), 2 * int(x) + tag.shape[1], 2 * int(y) + tag.shape[0]) for x, y in zip(xs, ys)]
+    found, edge = [], 5
+    for _, x, y in sorted(maybe, reverse=True)[:150]:
+        best = (0, 0, 0)
+        for tag in exact:
+            h, w = tag.shape
+            left, top = max(0, int(x - w / 2) - edge), max(0, int(y - h / 2) - edge)
+            patch = pale[top:top + h + 2 * edge, left:left + w + 2 * edge]
+            if patch.shape[0] >= h and patch.shape[1] >= w:
+                _, fit, _, at = cv2.minMaxLoc(cv2.matchTemplate(patch, tag, cv2.TM_CCOEFF_NORMED))
+                best = max(best, (fit, left + at[0] + w / 2, top + at[1] + h * 12 / 34 + y0))
+        fit, x, y = best
+        if fit >= .68 and not (x > .8 * W and y < .34 * H):     # there is the list of objectives
+            found.append((fit, x, y))
+    out = []
+    for fit, x, y in sorted(found, reverse=True):
+        if all(math.hypot(x - a, y - b) > .006 * H for a, b in out):
+            out.append((x, y))
+    return [(x / W, y / H) for x, y in out]
 
 
 def find_titans_fog(frame, cfg):
@@ -1191,9 +1322,10 @@ def end_point(frame, point):
 
 
 def heal_button(frame):
-    """Centre of the HEAL button below the end panel (only there with an injury, and then the panel stands higher), or None."""
+    """Centre of the HEAL button below the end panel (only there with an injury), or None. The panel mostly stands higher then,
+    but not on 16:10 in Shiganshina (2026-12-31 19:36)."""
     up = end_higher(frame)
-    if not up:
+    if up is None:
         return None
     gold = float((_gold(frame, [.3064, .836 - up, .0872, .028]) > 0).mean())
     return (.35, .8495 - up) if .7 < gold < .97 else None

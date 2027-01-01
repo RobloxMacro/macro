@@ -11,10 +11,10 @@ It only looks at the screen and presses keys and moves the mouse, the way you wo
 This macro has been tested much less than Outskirts Skirmish.
 
 1. It finds the gate in the big wall and turns towards it.
-2. Three steep boosts over the wall, more while the wall is still higher, to the titans that stand outside.
-3. It looks straight down and does two double backflips.
-4. It fights from above the pile, the same way as on Outskirts, until the titans outside and inside the wall are dead.
-5. It skips the cutscene, transforms on the roof of the headquarters, jumps off and finishes the waves as the Colossal titan.
+2. Two boosts to the wall. There it backflips while the titans gather: once, a grapple down, then twice more.
+3. Two boosts over the wall, then it grapples straight down and backflips.
+4. It fights from above the pile, the same way as on Outskirts: spear, backflip, move, backflip. When the pile is dead and titans are left, it goes back over the wall and looks for them inside. Killing those doesn't always work yet.
+5. It skips both cutscenes, transforms on the roof of the headquarters, jumps off and finishes the waves as the Colossal titan.
 6. It presses RETRY and starts over. A mission that is not done after 6 minutes is restarted.
 
 To use it: tab **Macro**, choose **Shiganshina Breach**, and set up the first mission in the game with the map Shiganshina and the mode Breach. Just stand where the mission starts.
@@ -25,7 +25,7 @@ To use it: tab **Macro**, choose **Shiganshina Breach**, and set up the first mi
 | --- | --- |
 | Its settings | `defaults.json`, under `macros`, `Shiganshina Breach` |
 | Finding the gate and the top of the wall | `aotr/gate.py` |
-| The boosts over the wall and the backflips | `aotr/combat.py`: `_route`, `_over_the_wall`, `_over_them`, `_flips_up` |
+| The boosts, the backflips and the way over the wall | `aotr/combat.py`: `_wall_route` |
 | The cutscene and the roof of the headquarters | `aotr/combat.py`: `skip_cutscene`, `_leave_the_roof` |
 | The fight, for both macros | `aotr/combat.py`: `_open_field`, `_titan_form` |
 
@@ -52,7 +52,8 @@ For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file it
 A fresh download has no skills or moves chosen, because everybody has other ones in other slots. Choose yours on the page **Fight** before the first start. Each number is a key the macro presses: key 2 uses whatever you have in slot 2 of the skill bar in the game.
 
 - **Skill combo**: the skills of your gear, used before you transform.
-- **Titan combo**: the moves of your titan, used after you transform.
+- **Orders and flares**: skills that help you. They are used at the start of the fight, once in a mission or as often as you choose below the key, and never as a part of the skill combo.
+- **Titan combo**: the moves of your titan, used after you transform. Move 1 is used only once per transformation: it keeps burning, and pressing it again switches it off.
 - **Female Titan Raid** has its own list: **Moves at the start** (gear), **Moves used all the time**, **Moves used once** and the **Healing move** (titan), and **Leave titan form**, the key that turns you back so that it can transform again for the second boss.
 
 An update keeps the keys you have.
@@ -71,6 +72,7 @@ The pages are on the left, and the status and the button START / STOP stay in si
 
 When Roblox loses the connection it presses Reconnect, selects slot A and goes back into the same mission
 (another slot: `rejoin_slot` in config.json).
+With **Settings > Private server** on, it first presses CODES and GENERATE on the title screen, then clicks on the code and out of it, so it comes back to a private server.
 When Roblox closes by itself during a run, it opens the game again (at most three times in a row).
 A mission that is not done in time (Outskirts 4 minutes, Breach 6, Raid 8) is restarted: it closes Roblox, opens the game again and goes the
 same way (Settings > Restart after). On Outskirts it does so after 3 minutes already when the thunder spears ran out before the titan form

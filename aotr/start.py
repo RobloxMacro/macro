@@ -9,7 +9,7 @@ import math
 
 import cv2
 
-from . import calibrate, compass, log
+from . import calibrate, compass, log, vision
 
 REMEMBER = log.ROOT / "logs" / "camera.json"       # the last camera measurement on this PC
 LOCK_UNITS = 300   # how far the mouse moves for the shift lock test: about 19 degrees
@@ -70,6 +70,65 @@ class Start:
             self.log.info("camera: %.3f / %.3f mouse units per pixel", *(quick or known))
         else:
             self._measure()
+
+    def prepare_gate(self, fresh):
+        """The same for Shiganshina, in about a second: titans stand in the town too, and while we measured for 15 s one of
+        them took us before the first boost (2026-12-31 16:36). So the known mouse speed counts, one turn shows both whether
+        shift lock is on and where the gate should be, and the camera is not levelled: we always spawn looking 4 degrees up."""
+        self.faced = False
+        if not self._sure or not fresh:
+            return self.prepare(fresh)
+        right = self.c.get("gate_usual", 3)
+        self.inp.scroll(-self.c.get("zoom_out_notches", 25))
+        frame = None
+        for presses in range(4):
+            self.inp.tap(self.cfg["keys"]["lock"])      # a mission begins with it off
+            if self._twice and not presses:
+                self.safety.sleep(.1)
+                self.inp.tap(self.cfg["keys"]["lock"])
+            self.safety.sleep(.2)
+            before = self.cap.grab()
+            self._turn(right + 12, 4)
+            after = self.cap.grab()
+            self._turn(-12, 0)
+            angle = self._angle(before, after)
+            if after is not None and vision.crosshair_elsewhere(after):
+                angle = 0       # it went with the mouse. (Titans walking past looked like a turn of the camera, 2026-12-31 18:11)
+            if angle is None or angle:
+                if presses:
+                    self._twice = not self._twice
+                break
+            self.log.info("shift lock is off -> switching it on")
+        else:       # as careful as everywhere else
+            self.log.warning("the camera does not follow the mouse, even after pressing the shift lock key")
+            return self.prepare(fresh)
+        self._locked = True
+        if angle and not .8 < angle / (right + 12) < 1.25:
+            self.log.info("the mouse turns us %.0f degrees instead of %.0f: measuring it again", angle, right + 12)
+            self._turn(-right, 0)
+            return self.prepare(False)
+        frame = self.cap.grab()
+        seen = None if frame is None else compass.get("gate").look(frame)
+        if seen and abs(seen[0]) < 25:
+            self._turn(-seen[0], 0)
+            self.faced = seen[3]
+            self.log.info("shift lock is on, the gate is %.0f degrees to the right (%s) -> that way", right - seen[0], "sure" if seen[3] else "probably")
+        else:
+            self.log.info("shift lock is on, the gate can't be seen from here -> %.0f degrees to the right, where it usually is", right)
+        if frame is not None:
+            log.save_frame(frame, "start", ext="jpg", keep=30)
+
+    @staticmethod
+    def _angle(a, b):
+        """How many degrees the camera turned to the right, 0 = it did not, None = it did, but too little to see to tell."""
+        if a is None or b is None or a.shape != b.shape:
+            return 0
+        t = compass.turned(a, b)
+        if t is not None:
+            return t[0] if t[0] > 4 else 0
+        H = a.shape[0]
+        diff = cv2.absdiff(a[H // 12:H // 2, ::4], b[H // 12:H // 2, ::4]).max(axis=2)
+        return None if float((diff > 12).mean()) > .3 else 0
 
     # -- 1. shift lock ---------------------------------------------------------
     def _follows(self):
@@ -282,8 +341,11 @@ class Start:
             self._turn(guess - here, 0)
             self.log.info("the gate was probably %.0f degrees to the right -> that way", guess)
             return
-        if here:
-            self._turn(-here, 0)
+        # from the ground the wall can be hidden in the fog. We always start looking 2 to 20 degrees left of the gate, and in
+        # the run of 2026-12-31 16:10, straight ahead, it was 9 degrees to the right
+        usual = self.c.get("gate_usual", 3) if name == "gate" else 0
+        if here != usual:
+            self._turn(usual - here, 0)
         frame = self.cap.grab()
         if frame is not None:
             log.save_frame(frame, "fail_direction", ext="jpg", keep=10)
@@ -291,4 +353,7 @@ class Start:
         if best:
             self.log.info("  the best guess was %.0f to the right, %.0f down (%.0f %% sure, %.0f %% more than the next one)",
                           best[0], best[1], 100 * best[2], 100 * best[3])
+        if usual:
+            self.log.warning("the gate can't be seen from here -> starting %.0f degrees to the right, where it usually is", usual)
+            return
         self.log.warning("the mountains don't tell which way we look -> starting straight ahead, looking again in the air")

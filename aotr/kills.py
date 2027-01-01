@@ -10,6 +10,7 @@ from . import log, vision
 LINE = [.856, .222, .134, .021]    # the first line under OBJECTIVES
 SECOND = .0397      # the next line is that much further down
 SLIPS = str.maketrans({"I": "1", "L": "1", "|": "1", "O": "0", "S": "5", "B": "8", "Z": "2"})
+HQ = re.compile(r"DEF[EA]N[DO]|\bH[QO0]\b")       # "Defend HQ [0/5]": the second part of Shiganshina has begun
 
 
 def parse(text):
@@ -29,6 +30,8 @@ def read(line, high, tesseract, slay=False):
     pale = cv2.resize(pale, None, fx=k, fy=k, interpolation=cv2.INTER_CUBIC)
     text = cv2.copyMakeBorder(255 - cv2.inRange(pale, 150, 255), 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255)
     text = tesseract.image_to_string(text, config="--psm 7")
+    if not slay and HQ.search(text.upper()):
+        return "hq"
     return parse(text) if not slay or re.search(r"[S5][LI1|]\s?[AR4][YV]", text.upper()) else None
 
 
@@ -48,6 +51,7 @@ class Kills:
     def reset(self):
         """A new mission."""
         self.second = False
+        self.hq = False                 # the line says "Defend HQ"
         self.done = self.all = None     # killed so far, and how many there are
         self.changed_at = None          # when the last kill was counted
         self._maybe = None
@@ -59,6 +63,10 @@ class Kills:
     def left(self):
         """How many are still alive, or None when it could not be read yet."""
         return None if self.done is None else self.all - self.done
+
+    def again(self):
+        """Read it with the next picture, even if it has just been read."""
+        self._asked_at, self._sure = -99.0, False
 
     def idle(self, now):
         """Seconds since the last kill (0 = not known)."""
@@ -92,9 +100,15 @@ class Kills:
 
     def _take(self, seen, now):
         """The number of titans never changes during a mission and the kills only go up; everything else is misread."""
+        if seen == "hq":
+            self.hq = True
+            return
         if seen is None:
             return
         done, total = seen
+        if total == 5 and (self.all or 0) > 9 and not self.second:      # "Defend" could not be read, but [0/5] could
+            self.hq = True
+            return
         if total != self.all:
             if self._maybe is None or self._maybe[1] != total:
                 self._maybe = seen
