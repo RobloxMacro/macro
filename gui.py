@@ -37,6 +37,7 @@ from aotr.inputs import SCAN  # noqa: E402
 from aotr.menu import DIFFICULTIES  # noqa: E402
 from aotr.safety import VK  # noqa: E402
 
+LOADED = update.installed()       # what this window runs; an update by hand only counts after it is opened again
 IS_WINDOWS = sys.platform == "win32"
 PAGES = "Home", "Fight", "Mission", "Discord", "Settings"
 NUMBERS = "Missions", "Time", "Failed", "Gold", "Gems", "Legendary perks"
@@ -45,18 +46,21 @@ KEYS = {"start_key": ("Start key", "f6"), "stop_key": ("Stop key", "f12")}      
 NO_SLOT, COMBO_LENGTH = "–", 5
 ONE_ROUTE = "Only one"      # shown when the macro has no routes to choose from
 # key in config.json -> its name in the window and the slots to choose from (1 on the gear is the transformation)
-COMBOS = {"combat_skills": ("Skill combo", "2345"), "titan_skills": ("Titan combo", "1234")}
+COMBOS = {"combat_skills": ("Skill combo", "2345"), "flares": ("Orders and flares", "2345"), "titan_skills": ("Titan combo", "1234")}
 KEYS_HINT = ("Each number is a key that the macro presses. Key 2 uses whatever you have in slot 2 of the skill bar in the game. "
              "Click + to add a key, or click a number to change or remove it.")
 COMBO_HINTS = {"combat_skills": "The skills of your gear, used before you transform. They go from left to right, then again from the start. Click the word "
                                 "below a key to choose how close to the titans it is used: Close is right above them, Long is from high up.",
-               "titan_skills": "The moves of your titan, used after you transform. They go from left to right, then again from the start."}
+               "flares": "Skills that help you, like an order or a flare. They are used at the start of the fight and not in the skill combo. Click the "
+                         "word below a key to choose how many times it is used in a mission: 1x is once, Always is each time it is ready.",
+               "titan_skills": "The moves of your titan, used after you transform. They go from left to right, then again from the start. Move 1 only once: it keeps burning, and pressing it again switches it off."}
 RAID_KEYS = {"raid_out_move": ("Leave titan form", "The key that turns you back, to transform again for the second boss"),
              "raid_late_move": ("Healing move", "The key of the titan move that heals you")}    # in combat, one key each
 NO_KEY = "None"
 RAID_COMBOS = {"raid_moves": ("Moves used all the time", "12345", "Titan moves that are used again and again, each as soon as it is ready."),
                "raid_once_moves": ("Moves used once", "12345", "Titan moves that are used one time, right after every transformation."),
                "raid_first_moves": ("Moves at the start", "2345", "Skills of your gear that are used when the raid starts, before you transform.")}  # in combat
+TIMES = ("1x", "2x", "3x", "4x", "5x", "Always")    # how often an order or flare is used in a mission (keys.flare_times, 0 = always)
 RANGES = ("Close", "Medium", "Long")    # from where each skill of the skill combo is used (keys.combo_ranges)
 # What the window tells about a run: (line of the log, what is shown, colour). The log file keeps every detail.
 ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
@@ -81,6 +85,8 @@ ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
     (r"back at the start \(died\?\)", "Died, going again", "~"),
     (r"the connection is gone", "Connection lost, rejoining", "~"),
     (r"menu: back in the game", "Connected again", ""),
+    (r"menu: private server: the code is there", "Private server code made", ""),
+    (r"menu: private server: ", "No private server code, joining a normal server", "~"),
     (r"mission not done after", "Mission took too long, joining again", "~"),
     (r"this mission takes too long", "Can't restart the mission: Roblox links don't work here", "~"),
     (r"STOPPED: Roblox did not open", "Stopped: Roblox did not open again", "!"),
@@ -284,6 +290,7 @@ class App:
         small(page, KEYS_HINT)
         self.combo_vars, self.tiles = {}, {}
         self.range_vars = [tk.StringVar(value=NO_SLOT) for _ in range(COMBO_LENGTH)]
+        self.times_vars = [tk.StringVar(value=NO_SLOT) for _ in range(COMBO_LENGTH)]
         for key, (label, slots) in COMBOS.items():
             page = part("Fight", label)
             line = tk.Frame(page, bg=w.BG)
@@ -291,7 +298,8 @@ class App:
             self.combo_vars[key] = [tk.StringVar(value=NO_SLOT) for _ in range(COMBO_LENGTH)]
             self.tiles[key] = []
             for i, var in enumerate(self.combo_vars[key]):
-                more = (self.range_vars[i], RANGES, self.choose_range) if key == "combat_skills" else ()
+                more = (self.range_vars[i], RANGES, self.choose_range) if key == "combat_skills" else \
+                    (self.times_vars[i], TIMES, self.choose_times) if key == "flares" else ()
                 self.tiles[key].append(w.Tile(line, look, var, slots, NO_SLOT, lambda key=key, i=i: self.choose_combo(key, i), *more))
                 self.tiles[key][-1].pack(side="left", padx=(0, px(8)))
             small(page, COMBO_HINTS[key], pady=(px(8), 0))
@@ -360,10 +368,12 @@ class App:
         self.logs_btn.pack()
 
         # -- Settings
-        self.runs_var, self.menu_var, self.long_var = tk.IntVar(), tk.IntVar(), tk.DoubleVar()
+        self.runs_var, self.menu_var, self.long_var, self.private_var = tk.IntVar(), tk.IntVar(), tk.DoubleVar(), tk.BooleanVar()
         page = part("Settings", line=False)
         number(page, "Menu at retry", "At this retry, the macro restarts the mission from the menu instead", self.menu_var, 0, 1000, 1, lambda n: str(n or "Never"))
         number(page, "Restart after", "If a mission takes longer than this, the macro closes Roblox, rejoins and starts it again", self.long_var, 0, 60, 1, lambda n: f"{n:g} min" if n else "Never")
+        switch(page, "Private server", self.private_var,
+               lambda: self.changed("Private server " + ("on" if self.private_var.get() else "off")), "When the macro rejoins, it makes a private server code first (Codes, Generate) and joins with it")
         number(page, "Stop after", "The macro stops by itself after this many missions", self.runs_var, 0, 10000, 10, lambda n: str(n or "Never"))
         page = part("Settings")
         self.key_btns = {}
@@ -564,9 +574,33 @@ class App:
         if key == "combat_skills":      # the range belongs to the skill, so it moves with it to the new place
             slot = self.combo_vars[key][place].get()
             self.range_vars[place].set(NO_SLOT if slot == NO_SLOT else config.usual_range(self.cfg["keys"], slot).title())
+        elif key == "flares":
+            slot = self.combo_vars[key][place].get()
+            self.times_vars[place].set(NO_SLOT if slot == NO_SLOT else self._times(slot))
+            for i, var in enumerate(self.combo_vars[key]):      # each one only once
+                if i != place and var.get() == slot:
+                    var.set(NO_SLOT)
         if self.save_settings(quiet=True):
             self._load_settings()  # closes gaps
             self.say("Combo saved")
+
+    def _times(self, slot):
+        """How often this order or flare is used in a mission, as the window shows it."""
+        try:
+            n = int((self.cfg["keys"].get("flare_times") or {}).get(slot, 1))
+        except (TypeError, ValueError):
+            n = 1
+        return TIMES[-1] if n <= 0 else f"{min(n, len(TIMES) - 1)}x"
+
+    def _keep_times(self, keys):
+        keys["flare_times"] = {**(keys.get("flare_times") or {}),
+                               **{slot.get(): 0 if var.get() == TIMES[-1] else int(var.get()[:-1])
+                                  for slot, var in zip(self.combo_vars["flares"], self.times_vars) if slot.get() != NO_SLOT and var.get() in TIMES}}
+
+    def choose_times(self):
+        """How often an order or flare is used was changed: save it right away, a running macro uses it from now on."""
+        if self.save_settings(quiet=True):
+            self.say("Saved")
 
     def _ranges(self):
         """The range of each skill in the combo. "" for one that was just added: it gets the usual one."""
@@ -601,6 +635,7 @@ class App:
         self.runs_var.set(int(self.cfg["mission"]["max_runs"]))
         self.menu_var.set(int(self.cfg["mission"].get("menu_after_retries", 0)))
         self.long_var.set(float(self.cfg["mission"].get("restart_minutes", 0)))
+        self.private_var.set(bool(self.cfg["mission"].get("private_server", False)))
         self.difficulty_var.set(str(self.cfg["mission"].get("difficulty", "")).title())
         self.first_var.set(bool(self.cfg["mission"].get("auto_menus", False)))
         want = modifiers.wanted(self.cfg)
@@ -622,6 +657,9 @@ class App:
         for i, var in enumerate(self.range_vars):
             used = i < len(self.cfg["keys"]["combat_skills"])
             var.set(config.skill_range(self.cfg["keys"], i).title() if used else NO_SLOT)
+        flares = [str(x) for x in self.cfg["keys"].get("flares") or []]
+        for i, var in enumerate(self.times_vars):
+            var.set(self._times(flares[i]) if i < len(flares) else NO_SLOT)
         for tiles in self.tiles.values():
             for i, tile in enumerate(tiles):
                 tile.show(first=not any(t.free for t in tiles[:i]))
@@ -645,7 +683,7 @@ class App:
                  **{key: "" if var.get() == NO_KEY else var.get()[-1] for key, var in self.raid_key_vars.items()}}
         cfg["combat"].update(fight)
         mission = {"max_runs": runs, "menu_after_retries": menu, "restart_minutes": minutes, "difficulty": self.difficulty_var.get().upper(),
-                   "auto_menus": bool(self.first_var.get()),
+                   "auto_menus": bool(self.first_var.get()), "private_server": bool(self.private_var.get()),
                    "modifiers": [n for n, var in self.mod_vars.items() if var.get()] if self.own_var.get() else None}
         cfg["mission"].update(mission)
         cfg["safety"]["save_debug_frames"] = bool(self.frames_var.get())
@@ -654,6 +692,7 @@ class App:
         for key in COMBOS:
             cfg["keys"][key] = self._combo(key)
         self._keep_ranges(cfg["keys"])
+        self._keep_times(cfg["keys"])
         config.remember_macro(cfg)
         self._write_config(cfg)
         self.cfg = cfg
@@ -666,6 +705,7 @@ class App:
             for key in COMBOS:
                 self.runner.cfg["keys"][key] = self._combo(key)
             self._keep_ranges(self.runner.cfg["keys"])
+            self._keep_times(self.runner.cfg["keys"])
         if not quiet:
             self.say("Settings saved")
         return True
@@ -827,6 +867,9 @@ class App:
             if self.stop_wanted:
                 self.safety.request_stop("Stop button")
             inp = Input(self.safety, cap)
+            lg.info("macro version %s", LOADED)
+            if update.installed() != LOADED:
+                lg.warning("version %s is on this PC, but this window still runs %s: close it and open it again", update.installed(), LOADED)
             runner = Runner(cfg, cap, inp, self.safety, reader)
             runner.rewards.on_read = self.totals.add
             self.runner = runner

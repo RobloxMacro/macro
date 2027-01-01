@@ -75,6 +75,37 @@ def _pillars(edge, rim, scale):
     return out, wall.astype(np.float32)
 
 
+# the top of the wall at the gate, seen from the start (height as in _pillars, one number for every second column): pillar,
+# gap, pillar, the roof between them, pillar, gap, pillar
+SHAPE = np.array([0] * 9 + [.8] * 5 + [.15] * 6 + [.6] * 5 + [.4] * 16 + [.6] * 5 + [.15] * 9 + [.9] * 5 + [0] * 9, np.float32)
+MIDDLE = 34.5
+
+
+def _behind_a_tree(edge, rim, scale):
+    """Column of the gate's middle when something hides one side of it, or None (2026-12-31 17:40: a tree stood in front of all
+    but two of its pillars, and it flew 7 degrees too far to the right). One half is enough, its shape is like nothing else up
+    there. edge = as it was seen, right up to the tree."""
+    out = np.clip((rim - edge) / (11 * scale), -.4, 1.2)
+    there = (rim > 0) & (edge > 0) & (np.abs(rim - edge) < 14 * scale)
+    fits = []
+    for size in np.arange(.9, 1.12, .03) * scale:
+        n = round(len(SHAPE) * size)
+        at = (np.arange(n) + .5) / size - .5
+        shape = np.interp(at, np.arange(len(SHAPE)), SHAPE)
+        roof = (at > 20) & (at < 47)
+        for x in range(len(out) - n):
+            ok = there[x:x + n]
+            left, right = ok[at < 28].mean(), ok[at > 41].mean()
+            if max(left, right) < .95 or ok[roof].sum() < 9 * size:
+                continue
+            off = float(np.abs(out[x:x + n] - shape)[ok].mean())
+            fits.append((off, x + (MIDDLE + .5) * size - .5))
+    if not fits:
+        return None
+    best = min(fits)
+    return best[1] if best[0] < .11 else None
+
+
 def find(frame, fov=FOV):
     """(column, row, sure) of the gate's middle on the wall's top, in pixels of a picture that is 1440 high, or None.
     sure = both outer pillars can be seen; else something hides one side of it."""
@@ -88,6 +119,19 @@ def find(frame, fov=FOV):
     rim = _rim(edge, f, W)
     if rim is None:
         return None
+    seen = _by_pillars(edge, rim, f)
+    if seen is None or not seen[1]:
+        middle = _behind_a_tree(edge, rim, f / 1028)
+        seen = seen if middle is None else (middle, True)
+    if seen is None:
+        return None
+    middle, sure = seen
+    on = np.flatnonzero(rim > 0)
+    return middle * 2, float(rim[on[np.abs(on - middle).argmin()]]), sure
+
+
+def _by_pillars(edge, rim, f):
+    """(column, sure) of the gate's middle by the distances between the pillars, or None."""
     out, wall = _pillars(edge, rim, f / 1028)
     high = np.concatenate([[0], (out > .55).astype(np.int8), [0]])
     starts, ends = np.flatnonzero(np.diff(high) == 1), np.flatnonzero(np.diff(high) == -1)
@@ -125,9 +169,7 @@ def find(frame, fov=FOV):
     if not whole and not half:
         return None
     middle = max(whole)[2] if whole else max(half)[1]
-    seen = np.flatnonzero(rim > 0)
-    x = seen[np.abs(seen - middle).argmin()]
-    return middle * 2, float(rim[x]), bool(whole) and max(whole)[0] > 0
+    return middle, bool(whole) and max(whole)[0] > 0
 
 
 def _picture(frame):

@@ -6,7 +6,6 @@ in titan form the bar runs down by 1 % a second, so everything before it has to 
 FINISH. Then the runner presses RETRY like after a mission, and it looks the same when we die.
 It looks at every picture what is there and does not count seconds, so it finds its way again when something goes wrong."""
 import math
-import threading
 import time
 
 import cv2
@@ -14,8 +13,7 @@ import cv2
 from . import boss, log, vision
 from .calibrate import focal
 from .combat import Combat
-from .inputs import RobloxNotInFront
-from .safety import EmergencyStop
+from .puncher import Puncher
 
 KNOWN = .6          # a form has to be seen this long before it is believed: flashes and chests look like bars for a moment
 AHEAD = .8          # after a cutscene the boss stands in front of us: this long only forward before looking around
@@ -32,52 +30,9 @@ LATE_FOR = 4        # the healing move is pressed for up to this long: while the
 LOW_FOR = 1.5       # the shift bar has to be too low for this long, not only in a flash
 
 
-class Puncher:
-    """Clicks the left mouse button (or presses another key) on its own, so that it stays fast while the pictures are looked at."""
-
-    def __init__(self, inp, safety, down=.02, up=.025, key="mouse_left"):
-        self.inp, self.safety, self.down, self.up, self.key = inp, safety, down, up, key
-        self._on = threading.Event()
-        self._idle = threading.Event()
-        self._idle.set()
-        self._thread = None
-        self.count = 0
-
-    @property
-    def active(self):
-        return self._on.is_set()
-
-    def on(self):
-        if self._thread is None or not self._thread.is_alive():
-            self._thread = threading.Thread(target=self._run, daemon=True)
-            self._thread.start()
-        self._on.set()
-
-    def off(self):
-        """Returns when the button is up."""
-        self._on.clear()
-        self._idle.wait(.2)
-
-    def _run(self):
-        while not self.safety.stop_event.is_set():
-            if not self._on.wait(.25):
-                continue
-            self._idle.clear()
-            try:
-                while self._on.is_set():
-                    self.inp.tap(self.key, hold=self.down)
-                    self.count += 1
-                    time.sleep(self.up)
-            except (EmergencyStop, RobloxNotInFront):   # the main thread notices it too and says so
-                self._on.clear()
-            finally:
-                self._idle.set()
-
-
 class Raid(Combat):
     def __init__(self, cfg, inp, safety):
         self.puncher = Puncher(inp, safety)
-        self.skipper = Puncher(inp, safety, .025, .03, cfg["keys"].get("skip_cutscene", "e"))
         super().__init__(cfg, inp, safety)
 
     def reset(self):

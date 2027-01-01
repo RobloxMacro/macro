@@ -50,7 +50,8 @@ For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file it
 A fresh download has no skills or moves chosen, because everybody has other ones in other slots. Choose yours on the page **Fight** before the first start. Each number is a key the macro presses: key 2 uses whatever you have in slot 2 of the skill bar in the game.
 
 - **Skill combo**: the skills of your gear, used before you transform.
-- **Titan combo**: the moves of your titan, used after you transform.
+- **Orders and flares**: skills that help you. They are used at the start of the fight, once in a mission or as often as you choose below the key, and never as a part of the skill combo.
+- **Titan combo**: the moves of your titan, used after you transform. Move 1 is used only once per transformation: it keeps burning, and pressing it again switches it off.
 - **Female Titan Raid** has its own list: **Moves at the start** (gear), **Moves used all the time**, **Moves used once** and the **Healing move** (titan), and **Leave titan form**, the key that turns you back so that it can transform again for the second boss.
 
 An update keeps the keys you have.
@@ -69,6 +70,7 @@ The pages are on the left, and the status and the button START / STOP stay in si
 
 When Roblox loses the connection it presses Reconnect, selects slot A and goes back into the same mission
 (another slot: `rejoin_slot` in config.json).
+With **Settings > Private server** on, it first presses CODES and GENERATE on the title screen, then clicks on the code and out of it, so it comes back to a private server.
 When Roblox closes by itself during a run, it opens the game again (at most three times in a row).
 A mission that is not done in time (Outskirts 4 minutes, Breach 6, Raid 8) is restarted: it closes Roblox, opens the game again and goes the
 same way (Settings > Restart after). On Outskirts it does so after 3 minutes already when the thunder spears ran out before the titan form
