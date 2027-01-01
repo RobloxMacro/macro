@@ -24,6 +24,7 @@ GOALS = (2048, 195, 2560, 432)
 BOSS = (700, 0, 1860, 165)          # name and health of the boss in a raid
 SKIP = (2240, 1296, 2560, 1440)     # "SKIP [E]" during a cutscene
 CORNER = (1920, 990, 2560, 1440)    # PLAY in the lobby
+VIP = (0, 1160, 420, 1440)          # the panel with the private servers on the title screen, bottom left
 TABS = (0, 0, 1860, 172)            # GEAR UP, QUESTS, ... in the lobby
 # the rows of gold buttons: centres in x, width, height of the row
 ROWS = {"difficulty": ((.3137, .4113, .509), .0883, .8056), "room": ((.4014, .5, .5986), .0883, .8056),
@@ -118,6 +119,7 @@ class Layout:
         self.plain = True           # 16:9: nothing to do
         self.raid = False           # a raid: the bar of the boss is there too (set by the runner)
         self.note = None            # called with one line of text for the log
+        self.calm_until = -99.0     # until then no measuring of what is there anyway: the fight can't wait now
         self._fix((W, H))
 
     def _fix(self, size):
@@ -130,6 +132,7 @@ class Layout:
         self.goals = Map.about(min(1.01 * w / W, h / H), (W, 228), (w, 228 * h / H))
         self.corner = Map.about(k, (W, H), (w, h))
         self.tabs = Map.about(k, (0, 0), (0, 0))
+        self.vip = Map.about(k, (0, H), (0, h))
         self.page = Map.about(k, (W / 2, H / 2), (w / 2, h / 2))
         self.found = {}             # what was measured: {"bars": how well it fits, ...}
         self._agreed = set()        # ... and a second look a bit later found it at the same place
@@ -182,7 +185,7 @@ class Layout:
             self.keep("panel")
         elif fight:
             return self._put_together(out, window, self.world, self._mission_parts() + [(self.corner, SKIP)])
-        return self._put_together(out, window, self.page, [] if page else [(self.tabs, TABS), (self.corner, CORNER)])
+        return self._put_together(out, window, self.page, [] if page else [(self.tabs, TABS), (self.corner, CORNER), (self.vip, VIP)])
 
     def _mission_parts(self):
         """Where the game draws them bigger than on 16:9, they have to be covered there too."""
@@ -225,6 +228,8 @@ class Layout:
         now = time.monotonic()
         if there:
             self._there[what] = now
+            if now < self.calm_until:
+                return False
         elif what in self.found:
             if not fight or now - self._there.get(what, now) < 5:
                 return False

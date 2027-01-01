@@ -20,6 +20,7 @@ class Number:
     """Chances of all numbers. n = the likeliest one, sure = 0..1 how certain it is (that one or right next to it)."""
 
     def __init__(self):
+        self.wide = 12      # how far around the likeliest number still counts as the same
         self.clear()
 
     def clear(self):
@@ -43,7 +44,10 @@ class Number:
         p = self.chance * np.exp(trust * (fits - fits.max()))
         self.chance = p / p.sum()
         i = int(self.chance.argmax())
-        self.n, self.sure = float(i), float(self.chance[max(0, i - 12):i + 13].sum())
+        a = max(0, i - self.wide)
+        near = self.chance[a:i + self.wide + 1]
+        self.sure = float(near.sum())
+        self.n = float(i) if self.wide <= 12 else float((np.arange(a, a + len(near)) * near).sum() / self.sure)
         self.good = self.good + 1 if self.sure > .9 else 0
 
     def below(self, limit):
@@ -75,6 +79,8 @@ class Crosshair:
         if far:
             self.far_at = now
         if right is not None:
+            # among the marks 119 and 139 often look the same. For the moment of the backflip that is near enough
+            self.ground.wide = 30 if vision.MARKS[0] else 12
             self.ground.see(right, now)
         if left is not None:
             if self.gone_since is not None and now - self.gone_since > .6:

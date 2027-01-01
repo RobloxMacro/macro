@@ -18,7 +18,7 @@ For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file it
 - Set the graphics to the **very lowest** setting. The macro is made for it, and it is lighter for your PC. With other settings the sky looks different, and on Outskirts Skirmish it may not find the right direction.
 - Leave Roblox full screen or maximised, and don't cover it. Any screen size, shape and Windows display scaling is fine: when it starts, the macro looks how big Roblox is and where the game draws its bars and buttons there. It never changes the Roblox window.
 - Set up the first mission yourself (map, mode, difficulty, modifiers). The macro takes over once you are in the mission. Or turn on **Set up the first mission too** on the page **Mission** and press START in the lobby.
-- **Shiganshina Breach**: just stand where the mission starts. The macro finds the gate in the wall, boosts over it to the titans outside, skips the cutscene and transforms on the roof of the headquarters.
+- **Shiganshina Breach**: just stand where the mission starts. The macro finds the gate in the wall, makes two boosts to the wall, backflips there while the titans gather (one, a grapple down, two more), makes two boosts over the wall, grapples down and fights them like on Outskirts: spear, backflip, move, backflip. Titans that are left after that should be inside the wall, so it goes back over it to look for them. Then it skips both cutscenes and transforms after the second one on the roof of the headquarters.
 - **Female Titan Raid**: start it where the raid begins (or in the lobby with **Set up the first mission too**). It skips the cutscenes, uses your moves for the start at once, walks forward for 3 seconds, transforms and steps back for half a second. It finds the boss by the red skull on him or the white diamond above him. As a titan it uses the moves you chose, the healing move when your own health is down to 60 %, and punches in between. For the second boss it leaves the titan form (when you chose a key for that) and transforms again, if at least 65 % of the shift bar is left. When the bar is below 60 % already at the first boss, it leaves the game and joins again for a new raid (at most three times in a row; `raid_rejoin_below` in config.json, 0 = never). At the end it opens the chests, then FINISH and RETRY. Without a key it only opens the first chest. Which moves it uses, and whether it opens the chest that costs a key, can be set on the page **Fight**.
 
 ## Choose your keys
@@ -26,7 +26,8 @@ For the desktop, right-click **AOTR Macro.pyw** and make a shortcut. The file it
 A fresh download has no skills or moves chosen, because everybody has other ones in other slots. Choose yours on the page **Fight** before the first start. Each number is a key the macro presses: key 2 uses whatever you have in slot 2 of the skill bar in the game.
 
 - **Skill combo**: the skills of your gear, used before you transform.
-- **Titan combo**: the moves of your titan, used after you transform.
+- **Orders and flares**: skills that help you. They are used at the start of the fight, once in a mission or as often as you choose below the key, and never as a part of the skill combo.
+- **Titan combo**: the moves of your titan, used after you transform. Move 1 is used only once per transformation: it keeps burning, and pressing it again switches it off.
 - **Female Titan Raid** has its own list: **Moves at the start** (gear), **Moves used all the time**, **Moves used once** and the **Healing move** (titan), and **Leave titan form**, the key that turns you back so that it can transform again for the second boss.
 
 An update keeps the keys you have.
@@ -45,6 +46,7 @@ The pages are on the left, and the status and the button START / STOP stay in si
 
 When Roblox loses the connection it presses Reconnect, selects slot A and goes back into the same mission
 (another slot: `rejoin_slot` in config.json).
+With **Settings > Private server** on, it first presses CODES and GENERATE on the title screen, then clicks on the code and out of it, so it comes back to a private server.
 When Roblox closes by itself during a run, it opens the game again (at most three times in a row).
 A mission that is not done in time (Outskirts 4 minutes, Breach 6, Raid 8) is restarted: it closes Roblox, opens the game again and goes the
 same way (Settings > Restart after). On Outskirts it does so after 3 minutes already when the thunder spears ran out before the titan form

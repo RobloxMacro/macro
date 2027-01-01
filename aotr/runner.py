@@ -30,6 +30,7 @@ class Runner:
     def __init__(self, cfg, cap, inp, safety, reader):
         self.cfg, self.cap, self.inp, self.safety, self.reader = cfg, cap, inp, safety, reader
         self.raid = cfg["mission"].get("mode") == "RAID"
+        self.cutscenes = self.raid or cfg["combat"].get("compass") == "gate"     # they begin with one, before any bars are there
         self.combat = (Raid if self.raid else Combat)(cfg, inp, safety)
         if hasattr(cap, "layout"):
             cap.layout.raid = self.raid
@@ -149,8 +150,8 @@ class Runner:
         now = time.monotonic()
         if self.state != "MENU" and self.offline.check(frame):
             self._lost(frame)
-        if self.raid and self.state not in ("IN_MISSION", "MISSION_END", "HEAL") and (self.state != "MENU" or self.menu.started):
-            self.combat.skip_cutscene(frame, self.state == "LOADING")    # a raid begins with one, before any bars are there
+        if self.cutscenes and self.state not in ("IN_MISSION", "MISSION_END", "HEAL") and (self.state != "MENU" or self.menu.started):
+            self.combat.skip_cutscene(frame, self.state in ("LOADING", "MENU"))      # in the menu: only once START was pressed
         if self.state == "MENU":
             return self._through_menu(frame)
         if self.state == "HEAL":
@@ -411,7 +412,7 @@ class Runner:
         self.log.info("screen: %s -> %s", self.state, state)
         self.state, self.state_since, self._outside = state, time.monotonic(), []
         self.cap.fight = state == "IN_MISSION"
-        if self.raid and state not in ("IN_MISSION", "LOADING", "UNKNOWN"):
+        if self.cutscenes and state not in ("IN_MISSION", "LOADING", "UNKNOWN"):
             self.combat.skipper.off()
         self.safety.progress()
 
@@ -455,7 +456,7 @@ class Runner:
         self._new_mission, self._loaded_since = True, None
         if self._reloading is None and not self.cfg["mission"].get("auto_menus", False):
             self._reloading = time.monotonic()
-        self.safety.sleep(.05 if self.raid else .3)
+        self.safety.sleep(.05 if self.cutscenes else .3)
 
     # --- mission -------------------------------------------------------------------
     def on_in_mission(self, frame):
@@ -464,7 +465,8 @@ class Runner:
             return "loading"
         if self._calibrate_next and vision.player_form(frame, self.cfg) == "gear" and not (self.raid and self.combat.opening):
             self._calibrate_next = False
-            (self.start.prepare_raid if self.raid else self.start.prepare)(self._fresh)
+            how = self.start.prepare_raid if self.raid else self.start.prepare_gate if self.cutscenes else self.start.prepare
+            how(self._fresh)
             self.combat.faced = self.start.faced
             return "calibrate"
         if self._too_long(frame):
@@ -493,8 +495,8 @@ class Runner:
         there = vision.mission_loaded(frame, self.cfg)
         self._loaded_since = (self._loaded_since or now) if there else None
         need = self.cfg["mission"].get("loaded_seconds", 2.0) if reloading else .5
-        if self.raid:       # the cutscene is over, so everything is there already
-            need = .1
+        if self.raid or self.cutscenes:     # the cutscene is over, so everything is there already
+            need = .1 if self.raid else min(need, .3)
         if there and now - self._loaded_since >= need or now - self.state_since > 20:
             if reloading:
                 self.log.info("the new mission is loaded -> starting run %d", self.runs + 1)
@@ -504,12 +506,10 @@ class Runner:
             self._new_mission, self._ended, self._reloading, self._loaded_since = False, False, None, None
             self._mission_since = now
             return True
-        if self.raid:
+        if self.cutscenes:
             self.combat.skip_cutscene(frame, reloading and not there)
-        elif not there:
-            self.combat.skip_cutscene(frame)
         self.safety.progress()
-        self.safety.sleep(.03 if self.raid else .1)
+        self.safety.sleep(.03 if self.cutscenes else .1)
         return False
 
     def _mission_report(self, frame, action):
@@ -614,6 +614,8 @@ class Runner:
             self.safety.progress()
             self.safety.sleep(.2)
         elif button == "ready":
+            if not r["clicks"] and now - self.state_since < .5 and "INJURY PRONE" in (modifiers.wanted(self.cfg) or ()):
+                return self.safety.sleep(.1)        # the HEAL button may still be fading in
             if not r["clicks"] and not r.get("healed") and self.heal.wanted(frame):
                 return self._heal_first("MISSION_END")
             if now - r["at"] > 3:  # it needs a moment to answer, and a second click would take it back

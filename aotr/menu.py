@@ -5,13 +5,13 @@ A raid: PLAY -> RAIDS -> the titan on the right -> difficulty -> REWARDS on -> C
 Nothing is clicked blindly: every step first looks which page is open (gold buttons by colour, their places never change;
 the rest by reading a few narrow spots) and after CREATE map and difficulty are read once more before START.
 The same way back when the connection was lost (offline.py): Reconnect -> SELECT under SLOT A (slots.py) -> PLAY -> NO to
-the tutorial -> LOBBY -> ..."""
+the tutorial -> LOBBY -> ... With mission.private_server also CODES -> GENERATE before that PLAY (private.py)."""
 import time
 
 import cv2
 import numpy as np
 
-from . import capture, layout, log, modifiers, rejoin, slots, vision
+from . import capture, layout, log, modifiers, private, rejoin, slots, vision
 from .looks import Looks
 from .inputs import RobloxNotInFront
 
@@ -46,6 +46,7 @@ WORDS = {
     "tab": ([.07, .055, .65, .045], ("QUESTS", "EQUIPMENT", "INVENTORY", "MARKET", "RANKINGS", "REGIMENT"), 2),
 }
 MODE_SEEN = {("OUTSKIRTS", "SKIRMISH"): 1}      # 269 of 269 times in the logs, so one look after START of the macro is enough
+PANEL = [.31, .28, .27, .55]     # inside every panel: the lobby around it never stands still
 POLL = .03          # how often it looks after a click whether the page has changed
 DIFFICULTIES = ("EASY", "NORMAL", "HARD", "SEVERE", "ABERRANT", "FREEDOM")
 
@@ -153,6 +154,7 @@ class Menu:
         self.in_menu = out         # LEAVE worked, we are out of the mission
         self.rejoins = 0           # how often Reconnect was pressed in a row
         self.rejoining = joining   # Reconnect was pressed and we are not in the lobby yet: it asks for the slot
+        self.server = {}           # the private server: what was pressed how often, and "done"
         self.slot = None           # where the SELECT button of our slot is
         self.mode_set = None       # the map for which the game mode is chosen
         self.modifiers.begin()
@@ -190,7 +192,10 @@ class Menu:
 
     def look(self, frame):
         """Name of the page, or None. The cheap checks first."""
-        if self.offline and self.offline.check(frame):
+        name = page(frame)
+        # (the dark cards of the game modes look like Roblox's box, reading them took .4 s each time. A page that has just
+        # opened needs no such look: the connection was there a moment ago)
+        if self.offline and (self.offline.last or not name or time.monotonic() - self.last_new > 6) and self.offline.check(frame):
             return "offline"
         if vision.end_screen(frame):
             return "end"
@@ -198,7 +203,6 @@ class Menu:
             return "dialog"
         if self._slot(frame):
             return "slots"
-        name = page(frame)
         if name:
             return name
         if not self.started and _light(frame, TABS_AREA) > 100 and close_button(frame):
@@ -219,6 +223,8 @@ class Menu:
         for name, (region, _, _) in WORDS.items():      # all that we know by their look, before anything is read
             # (the tabs stand over the lobby too, so they only count when PLAY could not be read)
             if name != "tab" and may.get(name, True) and self.looks.find("page " + name, frame, region):
+                if name == "title" and self.server and self._page_words(frame, "server"):
+                    return "server"     # after the code of a private server the choice may lie over the title screen
                 return name
         words = lambda name: lambda: may.get(name, True) and self._page_words(frame, name)
         tests = {
@@ -262,9 +268,9 @@ class Menu:
         return RAID_TITANS if self.raid else MAPS
 
     # -- clicking ----------------------------------------------------------------
-    def _click(self, what, point, wait=1.2, sure=False, until=None):
+    def _click(self, what, point, wait=1.2, sure=False, until=None, more=False):
         """One click, then the cursor goes away from the buttons and the page gets time to change: wait seconds, or only
-        until a test says of two pictures in a row that it has changed."""
+        until a test says of two pictures in a row that it has changed. more = the next click on this page comes at once."""
         over = self.inp.covered(*point)
         if over:        # never click on a notification (2026-12-29: an advert of the browser over PLAY)
             if not self.hidden:
@@ -282,7 +288,10 @@ class Menu:
             self.inp.tap(self.cfg["keys"]["lock"])
             self.safety.sleep(.3)
             self.inp.click_at(*point)
-        self.safety.sleep(.1 if until else .25)
+        if more:
+            self.at = time.monotonic()
+            return self.safety.sleep(.04)
+        self.safety.sleep(.04 if until else .25)
         self.inp.point_at(*NOWHERE)
         self.at = time.monotonic()
         self._wait(wait, until)
@@ -297,7 +306,7 @@ class Menu:
             frame = self.inp.capture.grab()
             if frame is None:
                 continue
-            middle = vision.crop(frame, [.2, .25, .6, .6])[::6, ::6]
+            middle = vision.crop(frame, PANEL)[::6, ::6]
             still = last is not None and last.shape == middle.shape and float(cv2.absdiff(middle, last).mean()) < .8
             last = middle.copy()
             there = there + 1 if until(frame) and still else 0
@@ -383,7 +392,7 @@ class Menu:
         self.rejoining = True
         if box["button"]:
             self.last_new = now
-        self.started, self.in_menu, self.mode_set, self.clicks = False, True, None, {}
+        self.started, self.in_menu, self.mode_set, self.clicks, self.server = False, True, None, {}, {}
         if box["stay_out"]:
             return "kicked or logged in somewhere else, so it does not rejoin by itself. Roblox says: %s" % box["text"]
         if now - self.lost_first > 60 * self.cfg["mission"].get("rejoin_minutes", 30):
@@ -439,10 +448,66 @@ class Menu:
             self._click(what, (x, y - .13), .8)
         self._click("SELECT under " + what, (x, y), 2)
 
+    def _private(self, frame):
+        """On the title screen: a code for a private server first. The code only counts after a click into
+        its field and one out of it, then the choice LOBBY / TRADE comes by itself (the player, 2026-12-31). True = go on with
+        PLAY: we were there already, or it does not work."""
+        tried = self.server
+        if tried.get("done"):
+            return True
+        if time.monotonic() < tried.get("until", 0):        # the code was just entered: LOBBY / TRADE should come now
+            return self.safety.sleep(.2)
+        found = private.button(frame)
+        if found and tried.get("GENERATE") and private.code_there(frame, found):
+            if tried.get("entered", 0) >= 2:
+                self.log.info("menu: private server: LOBBY / TRADE does not come by itself, so PLAY")
+                tried["done"] = True
+                return False
+            self.log.info("menu: private server: the code is there")
+            log.save_frame(frame, "private_server", ext="jpg", keep=4)
+            self._click("the code", private.field(frame, found), .5)
+            if self.hidden:
+                return False
+            self._click("out of the code", private.EMPTY, .3)
+            if self.hidden:     # the next time around both clicks are made again
+                return False
+            tried["entered"] = tried.get("entered", 0) + 1
+            tried["until"] = self.last_new = time.monotonic()
+            tried["until"] += 8
+            self.expect = "server"
+            return False
+        what = "GENERATE" if found else "CODES"
+        if tried.get(what, 0) >= 3:
+            self.log.warning("menu: private server: %s", "no code appeared" if found else "the panel VIP SERVERS does not open")
+            log.save_frame(frame, "fail_private_server", ext="jpg", keep=4)
+            tried["done"] = True
+            self._click("an empty spot", private.EMPTY, .8)
+            return False
+        self._click(what, found[:2] if found else private.TITLE_CODES, 0)
+        if self.hidden:         # a notification covers it: nothing was pressed
+            return False
+        tried[what] = tried.get(what, 0) + 1
+        end, last = time.monotonic() + (8 if found else 3), None
+        while time.monotonic() < end:       # the fire in the background never stands still, so only the panel is looked at
+            self.safety.sleep(.1)
+            now = self.inp.capture.grab()
+            at = private.button(now) if now is not None else None
+            if at and (not found or private.code_there(now, at)):
+                if last and max(abs(a - b) for a, b in zip(at, last)) < .002:
+                    break
+                last = at
+            else:
+                last = None
+        self.last_new = time.monotonic()
+        return False
+
     def on_title(self, frame):
+        if self.cfg["mission"].get("private_server", False) and not self._private(frame):
+            return
         self._click("PLAY on the title screen", TITLE_PLAY)
 
     def on_server(self, frame):
+        self.server["done"] = True
         self._click("LOBBY", LOBBY_CARD, 4)
 
     def _play_spot(self, *spots):

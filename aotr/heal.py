@@ -4,7 +4,7 @@ Only the button below the end panel (2026-12-25 05:10) and a picture of the list
 So everything here has a limit, and runner.py joins the game again when the end panel does not come back."""
 import time
 
-from . import log, modifiers, vision
+from . import log, vision
 from .menu import NOWHERE, _like, dialog
 
 SECONDS, QUIET = 45, 12         # for all of it, and without anything we know on the screen
@@ -39,8 +39,6 @@ class Heal:
         self.clicks, self.gone, self.saved = {}, 0, set()
 
     def wanted(self, frame):
-        if "CHRONIC INJURIES" in (modifiers.wanted(self.cfg) or ()):    # nothing heals them
-            return False
         return self.cfg["mission"].get("heal", True) and not self.off and vision.heal_button(frame) is not None
 
     def pause(self, seconds):
