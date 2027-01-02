@@ -11,10 +11,10 @@ It only looks at the screen and presses keys and moves the mouse, the way you wo
 This macro has been tested much less than Outskirts Skirmish.
 
 1. It finds the gate in the big wall and turns towards it.
-2. Two boosts to the wall. There it backflips while the titans gather: once, a grapple down, then twice more.
-3. Two boosts over the wall, then it grapples straight down and backflips.
-4. It fights from above the pile, the same way as on Outskirts: spear, backflip, move, backflip. When the pile is dead and titans are left, it goes back over the wall and looks for them inside. Killing those doesn't always work yet.
-5. It skips both cutscenes, transforms on the roof of the headquarters, jumps off and finishes the waves as the Colossal titan.
+2. Three steep boosts over the wall, more while the wall is still higher, to the titans that stand outside.
+3. It looks straight down and does two double backflips.
+4. It fights from above the pile, the same way as on Outskirts, until the titans outside and inside the wall are dead.
+5. It skips the cutscene, transforms on the roof of the headquarters, jumps off and finishes the waves as the Colossal titan.
 6. It presses RETRY and starts over. A mission that is not done after 6 minutes is restarted.
 
 To use it: tab **Macro**, choose **Shiganshina Breach**, and set up the first mission in the game with the map Shiganshina and the mode Breach. Just stand where the mission starts.
@@ -25,7 +25,7 @@ To use it: tab **Macro**, choose **Shiganshina Breach**, and set up the first mi
 | --- | --- |
 | Its settings | `defaults.json`, under `macros`, `Shiganshina Breach` |
 | Finding the gate and the top of the wall | `aotr/gate.py` |
-| The boosts, the backflips and the way over the wall | `aotr/combat.py`: `_wall_route` |
+| The boosts over the wall and the backflips | `aotr/combat.py`: `_route`, `_over_the_wall`, `_over_them`, `_flips_up` |
 | The cutscene and the roof of the headquarters | `aotr/combat.py`: `skip_cutscene`, `_leave_the_roof` |
 | The fight, for both macros | `aotr/combat.py`: `_open_field`, `_titan_form` |
 
