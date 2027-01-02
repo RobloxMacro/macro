@@ -5,6 +5,8 @@ GRAVITY = 200.0   # Roblox falls with 196 per second per second
 FLIP_UP = 330.0   # speed right after a backflip, measured on the player's flights
 FASTEST = 420.0
 HOOKS = 200.0     # extra pull while we grapple down
+BOOSTED = 100.0   # extra push while SPACE is held on the way down, a guess: what we read corrects it
+BOOSTED_FASTEST = 900.0
 HOOK_REACH = 400  # from higher up the hooks don't get hold of anything
 
 
@@ -22,10 +24,13 @@ class Height:
         self._float_until = -99.0
         self.down_at = None      # since then we should be on the ground
         self.pulled = False      # grappling down right now
+        self.boosted = False     # with SPACE held
+        self.fastest = FASTEST
 
     def flip(self):
         self.v = FLIP_UP
-        self.pulled = False
+        self.pulled = self.boosted = False
+        self.fastest = FASTEST
         self._seen = []
 
     def float(self, now, seconds):
@@ -37,7 +42,13 @@ class Height:
         return None if self.h is None else self.h + self.v * seconds - self._down() / 2 * seconds ** 2
 
     def _down(self):
-        return GRAVITY + (HOOKS if self.pulled and self.h < HOOK_REACH else 0)
+        return GRAVITY + (HOOKS if self.pulled and self.h < HOOK_REACH else 0) + (BOOSTED if self.boosted else 0)
+
+    def boost(self, on):
+        """SPACE goes down or up. What speed it gave us stays until the next backflip."""
+        self.boosted = on
+        if on:
+            self.fastest = BOOSTED_FASTEST
 
     def sure(self, now):
         """A clear number has just confirmed it."""
@@ -49,13 +60,13 @@ class Height:
         self.t = now
         if self.h is not None and now >= self._float_until:
             self.h = max(0.0, self.h + self.v * dt - self._down() / 2 * dt * dt)
-            self.v = max(-FASTEST, self.v - self._down() * dt)
+            self.v = max(-self.fastest, self.v - self._down() * dt)
         self.down_at = None if self.h is None or self.h > 0 else self.down_at or now
         if height is None or height > 1299:
             return
         if self.h is not None and now - self.read_at < 1.2 and abs(height - self.h) > 60 + .15 * self.h:
             # far off from how we should fly: believed as soon as the next ones say the same
-            self._odd = [(t, h) for t, h in self._odd if now - t < .5 and abs(height - h) < 40 + FASTEST * (now - t)] + [(now, height)]
+            self._odd = [(t, h) for t, h in self._odd if now - t < .5 and abs(height - h) < 40 + self.fastest * (now - t)] + [(now, height)]
             if len(self._odd) < 3:
                 return
             self._seen = self._odd
@@ -68,4 +79,4 @@ class Height:
             self._set_speed(self.v + min(1.0, 2 * (now - t0)) * (measured - self.v))
 
     def _set_speed(self, v):
-        self.v = max(-FASTEST, min(FASTEST, v))
+        self.v = max(-self.fastest, min(FASTEST, v))
