@@ -44,7 +44,7 @@ class Raid(Combat):
         self._buffs_at, self._buffed = None, set()      # since when, and which of them were pressed
         self._midway = False        # START was pressed in the middle of a raid
         self.fresh = False          # the raid was just loaded (set by the runner): then it can't be the middle of one
-        self._once = []             # moves for once per transformation that are still to be pressed
+        self._once_moves = []       # moves for once per transformation that are still to be pressed
         self._once_tries = 0        # how often one of them did not go off
         self._back = None           # just transformed: S is held since then
         self._tick_at, self._pace = None, .1    # when the last tick was, and how long one takes (a slow PC: .3 s and more)
@@ -55,7 +55,7 @@ class Raid(Combat):
         self._chest = {"clicks": {}, "at": -99.0, "since": None, "finish": 0}
         self._boss = None, -99.0    # health of the boss, and when it was read
         self._number = None, -99.0      # the number under the crosshair, and when it was read
-        self._far = 0               # looks in a row that said: he is out of reach
+        self._far_looks = 0         # looks in a row that said: he is out of reach
         self._far_at = None         # ... and since when
         self._told_far = -99.0
         self._mark, self._hit_at = 1.0, -99.0   # his health when it last fell, and when that was
@@ -189,7 +189,7 @@ class Raid(Combat):
             if self._shift_at is not None:
                 self._back = now
             self._shift_at, self._again, self._weak = None, False, 0
-            self._once, self._once_tries = [str(k) for k in self.c.get("raid_once_moves", ["5"])], 0
+            self._once_moves, self._once_tries = [str(k) for k in self.c.get("raid_once_moves", ["5"])], 0
         else:
             self._again, self._again_at = self._out_at is not None, now
             self._out_at = self._out_due = None
@@ -256,16 +256,16 @@ class Raid(Combat):
                               p["key"], p["tries"], *("?" if v is None else "%.0f %%" % (100 * v) for v in (self._boss[0], self.last_hud.get("health"))))
                 return p["key"]
             return "on"
-        late = self.form == "titan" and p["key"] == self._late()
+        late = self.form == "titan" and p["key"] == self._healing_move()
         if now - p["since"] > (3 if p["key"] == self.k["shift_skill"] and self.form == "gear" else LATE_FOR if late else PRESS_FOR):
             self._press, self._rest[p["key"]] = None, now + (.5 if late else 2)
             if late:
                 log.save_frame(frame, "raid_no_heal", ext="jpg", keep=12)
             self.log.info("  move %s does not go off", p["key"])
-            if p["key"] in self._once:
+            if p["key"] in self._once_moves:
                 self._once_tries += 1
                 if self._once_tries >= 3:       # something is wrong with it, and nobody punches meanwhile
-                    self._once.remove(p["key"])
+                    self._once_moves.remove(p["key"])
                     self._once_tries = 0
             return ""
         if now - p["at"] >= PRESS_EVERY:
@@ -277,26 +277,26 @@ class Raid(Combat):
         self.puncher.off()
         self._press = {"key": key, "since": now, "at": -99.0, "tries": 0, "gone": 0}
 
-    def _late(self):
+    def _healing_move(self):
         """The move for when we have little health left: it heals."""
         return str(self.c.get("raid_late_move", "3"))
 
     def _heal_now(self, frame, now):
         """Little health: the healing move comes before the one that is being pressed. On 2026-12-28 another move took the first
         moment in which the game listened again, or we died before it was tried once more (5 of 9 lost raids)."""
-        late, p = self._late(), self._press
+        late, p = self._healing_move(), self._press
         if late and self._weak >= 3 and p and not p["gone"] and p["key"] not in (late, str(self.c.get("raid_out_move", "4"))) \
                 and self._ready(frame, late):
             self._begin(late, now)
 
     def _next_move(self, frame, now, near=True):
         """Which move of the titan form is due, or None. The first two kinds don't need the boss right in front of us."""
-        late = self._late()
+        late = self._healing_move()
         if late and self._weak >= 3 and self._ready(frame, late):
             return late
         if now - self._move_done < self.c.get("raid_move_gap", .8):
             return None
-        for key in self._once + ([str(k) for k in self.c.get("raid_moves", ["1", "2"])] if near else []):
+        for key in self._once_moves + ([str(k) for k in self.c.get("raid_moves", ["1", "2"])] if near else []):
             if self._ready(frame, key):
                 return key
         return None
@@ -537,8 +537,8 @@ class Raid(Combat):
             if there:
                 self._face(frame, there[0], there[1], .6, 5, tilt=False)
             return "titan_attack"
-        if said in self._once:
-            self._once.remove(said)
+        if said in self._once_moves:
+            self._once_moves.remove(said)
         if said == out and self._out_due:
             self._out_due, self._out_at = None, now
             bar = self.last_hud.get("shift")
@@ -579,9 +579,9 @@ class Raid(Combat):
             size = self._skull[2]
         if there:       # one look can be wrong, two in a row are not
             self._measure(frame, now)
-            self._far = 0 if self._in_reach(there, now) else self._far + 1
-            self._far_at = self._far_at or now if self._far else None
-        far = self._far >= 2 or self._far == 1 and not self.puncher.active
+            self._far_looks = 0 if self._in_reach(there, now) else self._far_looks + 1
+            self._far_at = self._far_at or now if self._far_looks else None
+        far = self._far_looks >= 2 or self._far_looks == 1 and not self.puncher.active
         if far and size >= c.get("raid_punch_size", .7) and now - self._far_at > 4:
             far = False         # that long on the way to him and his skull is big: he is here after all
         # the skull tells only roughly how far away he is: as long as the punches do nothing, closer
