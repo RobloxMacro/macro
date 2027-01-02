@@ -72,12 +72,12 @@ ACTIVITY = [(re.compile(p), text, level) for p, text, level in (
     (r"waiting - set up", "Waiting for a mission", ""),
     (r"the new mission is loaded -> starting run (\d+)", r"Run \1 started", ""),
     (r"mission over: run (\d+)", r"Run \1 done", ""),
-    (r"RETRY pressed \((\d+) of (\d+) until the menu\)", r"Retry \1 (at \2 it leaves to the menu)", ""),
+    (r"RETRY pressed \((\d+) of (\d+) until the menu\)", r"Retry \1 (at \2 it goes back to the lobby)", ""),
     (r"the raid is over: opening the chests", "Opening the chests", ""),
     (r"next part of the raid \((\d+)\)", r"Raid: part \1", ""),
     (r"heal: the injury is healed", "Injury healed", ""),
     (r"heal: it did not work", "The injury could not be healed, going on", "~"),
-    (r"retry (\d+) of \d+ is due", r"Retry \1: leaving to the menu", ""),
+    (r"retry (\d+) of \d+ is due", r"Retry \1: going back to the lobby", ""),
     (r"another difficulty or other modifiers", "Another mission was chosen: leaving to the menu", ""),
     (r"menu: modifiers: ", "Not every modifier could be set, going on", "~"),
     (r"menu: the list of modifiers does not open", "The modifiers did not open, going on without", "~"),
@@ -370,7 +370,7 @@ class App:
         # -- Settings
         self.runs_var, self.menu_var, self.long_var, self.private_var = tk.IntVar(), tk.IntVar(), tk.DoubleVar(), tk.BooleanVar()
         page = part("Settings", line=False)
-        number(page, "Menu at retry", "At this retry, the macro restarts the mission from the menu instead", self.menu_var, 0, 1000, 1, lambda n: str(n or "Never"))
+        number(page, "Lobby at retry", "At this retry, the macro goes back to the lobby and sets up the same mission again. Choose any number. 0 = never", self.menu_var, 0, 1000, 1, lambda n: str(n or "Never"))
         number(page, "Restart after", "If a mission takes longer than this, the macro closes Roblox, rejoins and starts it again", self.long_var, 0, 60, 1, lambda n: f"{n:g} min" if n else "Never")
         switch(page, "Private server", self.private_var,
                lambda: self.changed("Private server " + ("on" if self.private_var.get() else "off")), "When the macro rejoins, it makes a private server code first (Codes, Generate) and joins with it")

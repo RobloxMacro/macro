@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-from . import compass, config, gate, log, vision
+from . import compass, config, gate, ground, log, numbers, vision
 from .calibrate import UP_DOWN, focal
 from .height import Height
 from .kills import Kills
@@ -30,6 +30,8 @@ UP_LIMIT = math.radians(80)  # Roblox stops the camera here, looking up or down
 LOOK_LEAST, LOOK_MOST = math.radians(20), math.radians(60)
 SIDE = math.radians(25)
 
+
+SOONER = [1.3]     # Shiganshina: how long after the last spear had exploded the next ones left, when M1 was pressed before that
 
 class Combat:
     def __init__(self, cfg, inp, safety):
@@ -105,6 +107,7 @@ class Combat:
         self._flared = {}           # orders and flares: slot -> how often it was used in this mission
         self._flaring = None        # one was just pressed: {key, at, tries}
         self._flare_rest = -99.0
+        self._spaced, self._gas_was, self._told_grey = -99.0, True, False   # SPACE held on the way down
         self._flare_busy = -99.0    # until then an order keeps us busy: no spear goes off
         self._from_below = False    # just boosted up from the ground: too low to attack yet
         self._inside = False        # Shiganshina: are we back in the town, behind the wall?
@@ -166,6 +169,7 @@ class Combat:
         self._below_at = -99.0      # after the titan form: when we last saw a titan below us (or had no time to look yet)
         self._below_seen = -99.0    # the same, but really seen
         self._below_look = -99.0
+        self._look_until = -99.0    # inside the wall: so long we are high enough to look around
         self._below_none = 0        # clear pictures in a row with nobody below us
         self._grown = 0.0, 0.0      # shift bar: as full as it was so far, and the last reading
         self._fetched = 0           # how often we went for more titans before the titan form
@@ -176,8 +180,11 @@ class Combat:
         self._hq_at = None          # Shiganshina: since when we stand at the headquarters
         self._diving = False        # Shiganshina: on the way down to them for a skill of close range
         self._used_last = None      # the last spear ("m1") or skill, for the order spear, skill, spear
+        self._facing_sure = True    # nobody but us turned the camera since the start of the mission
+        self._placed = self._place_tried = -99.0    # when the ground below last told us where we are, and when we last looked, see _find_place
+        self._check = None          # making sure that the stack is dead before we leave it, see _make_sure
+        self._stack_overs = 0       # boosts to one that stood a bit aside of the stack meanwhile
         self._visits = 0            # how often we went over to the other side of the wall for the last ones
-        self._lured = 0, -99.0      # how often we drew a titan away from the wall, and until when we wait for it to come
         self._late = None           # Shiganshina: a spear that may still have left during the backflip
         self._jumped = False        # ... and jumped off its roof after pressing shift
         self._skipped_at = -99.0    # last time a cutscene was skipped
@@ -250,6 +257,7 @@ class Combat:
         self._locked_seen += (vision.crosshair_in_middle(frame) or 0) > .45
         many = self.kills.left is not None and self.kills.left > 2      # then it can't have been the cutscene
         if self._locked_seen >= 2 and (many or now - self._back_at > .7):
+            self._facing_sure = False
             self.log.info("died, but back up at the same place -> up and away, then on with the fight")
             self._back_at = None
             self._hunt = self._beat = self._try = self._grab = self._aside = self._cross = None
@@ -385,6 +393,8 @@ class Combat:
             self._up.clear()
             self._spear.clear()
             self._beat = None
+            if self._gate:
+                self._pitch = -UP_LIMIT     # it can look anywhere now
             self._camera_down()
             if form == "titan":
                 self._look_at_pitch(math.radians(52))
@@ -411,6 +421,11 @@ class Combat:
             return self._titan_form(frame)
         self._read_distance(frame)
         self._gas_ok = vision.boost_ready(frame) and not self._out_of_gas(frame)
+        if self.k["boost"] in self.inp.held and self._first_part() and not self._gas_ok and self._gas_was and not self._out_of_gas(frame):
+            if not self._told_grey:
+                self._told_grey = True
+                self.log.info("  the gas bar is grey while SPACE is held")
+            self._gas_ok = True     # only because we hold SPACE, the backflip before was long ago
         if form == "gear":
             did = self._grabbed(frame) or self._after_close_skill(frame)
             if did:
@@ -912,7 +927,7 @@ class Combat:
                               "?" if self._up.h is None else "%.0f" % self._up.h)
             self.inp.tap(self.k["shift_skill"], hold=.03)
             self.shift_pressed_at = now
-        if self._hq_at is not None and now - self._hq_at < self.c.get("hq_press_seconds", 4):
+        if self._hq_at is not None and now - self._hq_at < self.c.get("hq_only_shift_seconds", 12):
             self.safety.sleep(.03)
             return True     # on the roof of the headquarters 1 works at once, so stay there until it did
         return False
@@ -1420,7 +1435,7 @@ class Combat:
 
     def _look_below(self, frame, now):
         """After the titan form: is there anybody below us at all? Looked at a few times a second, straight down."""
-        if now - self._below_look < .4 or self._pitch < math.radians(70) or self._up.h is not None and self._up.at(.2) < 100:
+        if now - self._below_look < (.4 if self._check is None and not self._stack_first() else self.c.get("stack_look_seconds", .1)) or self._pitch < math.radians(70) or self._up.h is not None and self._up.at(.2) < 100:
             return  # it takes a moment, not now when we have to backflip any time
         self._below_look = now
         if self._gate and self._hq_at is None:
@@ -1451,20 +1466,34 @@ class Combat:
         if tags:
             self._tagged += 1
             here = [t for t in tags if not self._behind_the_wall(*t)]
+            if here and self._stack_first() and now - self._placed > 1.5 and now - self._place_tried > 1 and math.cos(max(here, key=lambda t: t[1])[0]) < -.5 \
+                    and self._find_place(frame, now):       # on the side of the wall: in front of it, or behind it?
+                here = [t for t in here if not self._behind_the_wall(*t)]
             if not here:
                 self._other = [t for t in self._other if now - t < 3] + [now]
+                if self._check is not None:
+                    self._check["clear"] += 1
                 return
             self._other, self._here_at = [], now
             yaw, pitch = max(here, key=lambda t: t[1])
             away = self._away(pitch)
-            if away > self.c.get("tag_near", 130):
+            if away > self._below_reach():
                 self._aside = yaw, away, now, self._aside[3] if self._aside and now - self._aside[2] < 3 else now
+                if self._check is not None:
+                    if self._near_stack(away):
+                        self._check.update(clear=0, flips=0)
+                    else:
+                        self._check["clear"] += 1
                 return
             self._aside = None
-        elif self._tagged >= 3 and self._up.h is not None and self._up.at(0) < 400:
+        elif self._tagged >= 3 and (self._first_part() or self._up.h is not None and self._up.at(0) < 400) \
+                or not (vision.skin_below(frame) or vision.heap_below(frame, self.cfg) is not None):
+            if self._check is not None and not vision.washed_out(frame, self.cfg):
+                self._check["clear"] += 1
             return
-        elif not (vision.skin_below(frame) or vision.heap_below(frame, self.cfg) is not None):
-            return
+        if self._check is not None and self._check["flips"]:
+            self.log.info("  there is still one below us -> on with the fight")
+        self._check = None
         self._below_at = self._below_seen = now
         self._near_rounds = self._below_none = 0
 
@@ -1480,8 +1509,12 @@ class Combat:
         if self._hq_at is not None or not self._gathered or self._sure_inside():
             return False
         far = self._away(pitch)
+        unsure = self.c.get("wall_unsure", 80)
+        if not self._inside and time.monotonic() - self._placed < 3:    # the ground has just told where we are
+            unsure = self.c.get("wall_unsure_placed", 20)
+            far *= max(.5, 1 - 45 / max(100, self._up.at(0) if self._up.h is not None else 400))    # the mark is not on the ground
         there = self._past_wall(self._spot[0] + far * math.sin(yaw), self._spot[1] + far * math.cos(yaw))
-        return there > self.c.get("wall_unsure", 80) if self._inside else there < -self.c.get("wall_unsure", 80)
+        return there > unsure if self._inside else there < -unsure
 
     def _cross_due(self, now):
         """The last ones are on the other side: seen there for a while, or we hit nothing here although their marks are close."""
@@ -1490,8 +1523,7 @@ class Combat:
                 or self._spear.flying(now) or self._spear.there(now):
             return None
         if self._stack_first():
-            left = self.kills.left
-            return "the stack is dead, so the rest must be" if self._nobody_below(now, 1.2 if left <= 3 else 3) else None
+            return "the stack is dead for sure, so the rest must be" if self._sure_dead() else None
         if self._sure_inside():
             return None
         if len(self._other) >= 4 and self._other[-1] - self._other[0] > .8 and now - self._other[-1] < 1:
@@ -1508,9 +1540,51 @@ class Combat:
         return self._first_part() and not self._inside and not self._visits and self.kills.left is not None \
             and 0 < self.kills.left <= self.c.get("hunt_left", 8)
 
+    def _near_stack(self, away):
+        """One outside of the wall, only a bit aside: it still belongs to the stack (not more than twice, our idea of the place is rough)."""
+        return self._stack_first() and away < self.c.get("stack_room", 400) and self._stack_overs < 2
+
+    def _sure_dead(self):
+        c = self._check
+        return c is not None and c["clear"] >= self.c.get("stack_clear_looks", 5) and time.monotonic() - c["since"] > self.c.get("stack_clear_seconds", .7) \
+            and (self._up.h is None or self._up.at(0) < 850)        # from higher up the marks get too small
+
+    def _make_sure(self, now):
+        """No mark below us any more: is the stack really dead? Two titans were still there when we left it (2026-12-31 21:52:43). So
+        backflip twice and look straight down all the time meanwhile (the player, 2026-12-31 21:55). Any mark = on with the fight."""
+        if not self._stack_first() or self._beat is not None or self._spear.flying(now) or self._spear.there(now) or self._late is not None:
+            self._check = None
+            return None
+        c = self._check
+        if c is None:
+            if not self._nobody_below(now, .6):
+                return None
+            self._check = c = dict(flips=0, clear=0, before=0, after=0, flip=self._flipped_at, since=now)
+            self.log.info("  no mark below us any more -> a few more looks")
+        if self._flipped_at != c["flip"]:
+            c.update(flip=self._flipped_at, flips=c["flips"] + 1, before=c["clear"])
+        # the marks are drawn over everything, so several clear looks in a row are enough: two backflips as well took 15 s on
+        # 2027-01-01 13:42:28, and the player leaves a second after the last one is dead. Only not fall between them meanwhile
+        low = self._up.v < 0 and self._up.at(.1) < self.c.get("stack_low", 220) if self._confirmed(now) else now - self._flipped_at > 3
+        if self._gas_ok and now - self._flipped_at > 1 and low:
+            self._let_go_hooks()
+            return self._flip_up("nobody below us")
+        self._let_go_hooks()
+        return self._wait()
+
+    def _only_shift(self, hud, now):
+        """From the second cutscene on nothing but the key that transforms, until it has started (the player, 2026-12-31 21:56): a
+        spear thrown as soon as the bars were back held it up for 2.5 s (21:53:24)."""
+        if not self._gate or self._shifted:
+            return False
+        if self._hq_at is None:
+            return self._gathered and self._skipped_at > self._gathered_at and now - self._skipped_at < 6
+        return now - self._hq_at < self.c.get("hq_only_shift_seconds", 12) and (
+            hud["shift"] is None or hud["shift"] >= min(1.0, self.c["shift_at_fraction"]) - .02)
+
     def _sure_inside(self):
         """Just gone over into the town for the last ones: they are in here with us, whatever our rough idea of the place says."""
-        return self._inside and self._visits == 1 and self._first_part() and time.monotonic() - self._crossed_at < self.c.get("inside_seconds", 25)
+        return self._inside and self._visits == 1 and self._first_part() and time.monotonic() - self._crossed_at < self.c.get("inside_first_seconds", 45)
 
     def _to_the_other_side(self, why, now, inside=None):
         """The way the player wants it (2026-12-31 18:29): boost up until we are above the wall, then straight over it, and look
@@ -1518,7 +1592,7 @@ class Combat:
         self.log.info("%s titans left, %s %s the wall -> up and over it", self.kills.left or "some", why,
                       "inside" if inside or inside is None and not self._inside else "outside")
         self._visits += 1
-        self._hunt = self._beat = self._aside = self._goal = None
+        self._hunt = self._beat = self._aside = self._goal = self._check = None
         self._other, self._empty, self._idle = [], 0, 0
         self._spear.clear()
         self._let_go_hooks()
@@ -1536,7 +1610,7 @@ class Combat:
         moving = c["ups"] or c["flats"]
         ready = self._gas_ok and (since > 2.2 if moving else now - max(self._flipped_at, self._boosted_at) > 1.2) \
             or since > 5 and now - self._flipped_at > 3
-        way = math.pi if c["inside"] else 0.0
+        way = c.get("way", math.pi) if c["inside"] else 0.0
         out = self._past_wall(*self._spot) * (1 if c["inside"] else -1)     # how far it is to the wall (minus = over it)
         if c["step"] == "up":
             if c["ups"] and since < self.c.get("boost_hold_seconds", 1.0) + .1:     # it pushes us to where we look
@@ -1546,6 +1620,35 @@ class Combat:
                 self._camera_down()
                 c.update(highs=[], down=now)
             else:
+                if c["inside"] and now - c.setdefault("down", now) > .15 and c.get("looked_at") != c["ups"] and now - c.get("place_at", -9.0) > .15:
+                    c["place_at"] = now
+                    seen = self._find_place(frame, now)
+                    if seen or now - c["down"] > 3:
+                        c["looked_at"] = c["ups"]       # once for each boost
+                    if seen:
+                        way, out = self._to_the_hole(), seen[1]
+                        c.update(way=way, placed=True)
+                        c["highs"] = (c["highs"] + [seen[0]] * 2)[-3:]
+                        c.setdefault("pts", []).append((now, seen[0]))
+                        self.log.info("  the ground shows: %.0f outside of the wall, the hole is %.0f degrees to the %s, %.0f high", out,
+                                      abs(math.degrees(way)), "right" if way > 0 else "left", seen[0])
+                        # turn to the hole, but keep looking down and check it on the ground before the boost: half a turn came out 46
+                        # degrees too far on 2027-01-01 14:04, and it boosted at once, past the hole
+                        if out < -60:       # that boost took us over the wall already (2027-01-01 15:11:28: it flew back to the wall from there)
+                            self.log.info("  we are over the wall already -> straight down")
+                            c.update(step="over", low=now, sure=True)
+                            self._up.clear()
+                            return "cross"
+                        off = math.degrees(math.atan2(math.sin(way - self._yaw), math.cos(way - self._yaw)))
+                        now = time.monotonic()
+                        if abs(off) < 5 or c.get("turns", 0) >= 4:
+                            if not c.get("aimed"):
+                                self.log.info("  the hole is straight ahead now (%.0f degrees off)", abs(off))
+                            c["aimed"] = True
+                        else:
+                            self._turn_to(way)
+                            now = time.monotonic()
+                            c.update(turns=c.get("turns", 0) + 1, looked_at=None, place_at=now + .1, aimed=False)
                 high = self._sure_height(frame) if now - c.setdefault("down", now) > .15 else None
                 if high is None and self._dist == float("inf") and self._dist_sure > .6 and now - self._dist_at < .1:
                     high = 1300     # nothing within reach below us
@@ -1556,9 +1659,26 @@ class Combat:
                 h = sorted(c["highs"])
                 h = h[len(h) // 2] if len(h) >= 2 else None
                 wall = self.c.get("wall_height", 460) + self.c.get("cross_above", 120)
-                if ready and now - c["down"] > .4:
+                # give the ground a second look or two before a boost up that we may not need
+                # and then first look where the hole is, and check that we look at it
+                searching = c["inside"] and not c.get("aimed") and self.c.get("ground_map", True) \
+                    and now - c["down"] < (3 if h is not None and h > wall else 1.2)
+                if ready and now - c["down"] > .4 and not searching:
                     if h is not None and h > self.c.get("cross_highest", 1150) and now - c["down"] < 5:
                         pass        # so high up that we would not see them from there: fall first
+                    elif (h is not None and h > wall or h is None and c["ups"] >= 2) and self._facing_sure and not c.get("blind"):
+                        # the camera was turned by us alone, so the wall is right behind us (or in front, seen from the town): no measuring,
+                        # that took 1.5 s and 300 of our height, and close to the wall it was not to be seen anyway
+                        c.update(step="over", high=h, sure=True)
+                        least = self.c.get("cross_least", 350)      # rather a bit too far into the town than on the wall
+                        if out < least and not c.get("placed"):
+                            self._spot[1] += (least - out) * (1 if c["inside"] else -1)
+                        self._turn_to(way)
+                        if c.get("aimed"):
+                            self._look_at_pitch(-math.radians(self._over_up(self._high_now(c, time.monotonic()), c["far"])))
+                            c.update(step="view", view_at=time.monotonic())
+                            return "cross"
+                        return self._across(c, "%s high, looking above the hole in the wall" % ("?" if h is None else "%.0f" % h))
                     elif h is not None and h > wall or h is None and c["ups"] >= 2:
                         c.update(step="see", high=h, looks=0)
                         self._turn_to(way)
@@ -1574,6 +1694,12 @@ class Combat:
                         self._turn_to(way if out > 300 else way + math.pi)
                         return self._boost("up above the wall: boost %d (%s high)" % (c["ups"], "?" if h is None else "%.0f" % h),
                                            self.c.get("cross_up_degrees", 75) if h is None or wall - h > 200 else 45)
+        elif c["step"] == "view":       # the camera stands still above the hole before we go
+            if now - c["view_at"] > self.c.get("hole_look_seconds", .25):
+                c["step"] = "over"
+                log.save_frame(frame, "hole", ext="jpg", keep=10)
+                h = c["high"]
+                return self._across(c, "%s high, looking above the hole in the wall" % ("?" if h is None else "%.0f" % h))
         elif c["step"] == "see":        # the wall itself says how far it is: our own idea of where we are was 500 wrong (19:00)
             # three looks that meet it when it is 300 to 480, 480 to 760 or 760 to 1200 away
             pitch = self._pitch
@@ -1627,10 +1753,14 @@ class Combat:
             if did:
                 return did
         else:
-            if since > self.c.get("boost_hold_seconds", 1.0) + .1 and "low" not in c and self._watch_the_wall(frame, c, now) is not None:
+            if since > self.c.get("boost_hold_seconds", 1.0) + .1 and "low" not in c and not c.get("sure") and self._watch_the_wall(frame, c, now) is not None:
                 self.safety.sleep(.02)
                 return "cross"
-            if out > -self.c.get("cross_past", 150) and c["flats"] < 3:
+            if c.get("placed"):
+                did = self._on_the_way(frame, c, now, way, since, ready)
+                if did:
+                    return did
+            elif out > -(self.c.get("cross_past", 150) if not c.get("sure") else 40) and c["flats"] < 3:
                 if ready:
                     return self._across(c, "not far enough yet")
             elif since > self.c.get("cross_glide_seconds", 2.4) and "low" not in c:     # how high are we here?
@@ -1643,6 +1773,64 @@ class Combat:
             if "low" not in c:
                 self._walk()
         self.safety.sleep(.03)
+        return "cross"
+
+    def _on_the_way(self, frame, c, now, way, since, ready):
+        """Over the wall, when the ground has told where we were: the boost has pushed us for a second, then look down. Still the ground
+        outside below us = one more boost the same way when we are still in front of the wall, else straight down, without gliding."""
+        if "low" in c:
+            if now - self._place_tried > .5 and not (self._up.h is not None and self._up.h < 350):   # where do we come down?
+                seen = self._find_place(frame, now)
+                if seen:
+                    self._up.step(now, seen[0])
+                now = time.monotonic()
+            if self._low_enough(c, now):
+                self._let_go_hooks()
+                return self._crossed(frame, c, now)
+            if self._up.h is None or self._up.h > self.c.get("cross_look_height", 600) + 50:
+                self._pull(walk=False)
+            self.safety.sleep(.01)
+            return "cross"
+        if since <= self.c.get("boost_hold_seconds", 1.0) + .1:
+            return None
+        self._walk()
+        if self._pitch < UP_LIMIT - .02:
+            self._camera_down()
+            c.update(turned=now, out=None)
+            return "cross"
+        if now - c["turned"] > .12 and now - self._place_tried > .1:
+            high, seen = self._sure_height(frame), self._find_place(frame, now)
+            if seen:
+                c["out"], c["out_at"] = seen[1], now
+                high = seen[0]
+            if high is not None and high < 1300:
+                c["pts"] = c.get("pts", []) + [(now, high)]
+        # about so far from the wall now: seen a moment ago, or from where we were and how far a boost takes us
+        if c.get("out") is not None:
+            left = c["out"] - self._boosted_so_far(time.monotonic() - self._boosted_at) + self._boosted_so_far(c["out_at"] - self._boosted_at)
+        else:
+            left = self._past_wall(*self._spot) + 500 - self._boosted_so_far(since)     # _moved has counted the whole boost already
+        # the way the player does it (recording of 2027-01-01 13:52, second 55): above the hole look down and grapple down at once, so that we
+        # land 200 behind it, where the last ones stand. We still fly on for a moment: how far depends on how fast we are
+        speed = self.c.get("wall_boost_speed", 290) * math.exp(-since / 4)
+        deep = max(0, min(200, self.c.get("hole_land", 200) - 1.3 * speed))
+        high = self._high_now(c, now)
+        if high is not None and high < 700:     # not onto the top of the wall
+            deep = max(deep, 90)
+        if left > -deep and since < 6:
+            if not ready or left < 250 or c["flats"] >= 4:
+                return None         # W is held, that takes us over it
+            self._turn_to(way)
+            fresh = c.get("pts") and now - c["pts"][-1][0] < .7
+            if fresh and self._high_now(c, now) < self.c.get("wall_height", 460) + 40:     # we would fly into it
+                c.update(step="up", ups=0, highs=[], pts=[], looked_at=None)
+                c.pop("down", None)
+                return None
+            return self._across(c, "the wall is still %.0f away" % left)
+        c["low"] = now
+        self.log.info("  above the hole after %.1f s (%.0f %s) -> straight down", since, abs(left), "before it" if left > 0 else "behind it")
+        self._stop_moving()
+        self._up.clear()
         return "cross"
 
     def _face_the_wall(self, c):
@@ -1691,10 +1879,11 @@ class Combat:
         self._turn_to(0.0 if c["inside"] else math.pi)      # they came after us as far as they could: to the foot of the wall behind us
         self.log.info("  %s the wall now -> looking for them", "inside" if self._inside else "outside")
         log.save_frame(frame, "inside" if self._inside else "outside", ext="jpg", keep=40)
-        self._looked, self._goal, self._hunt_again = (0, None, -99.0), None, now + .7 if self._inside else 0
+        self._looked, self._goal, self._hunt_again = (0, None, -99.0), None, now + (self.c.get("down_look_seconds", 1.2) if now - self._placed < 3 else .7) if self._inside else 0
         # inside: first straight down for a moment, is one below us or a bit aside? Only then look around
         self._below_at, self._near_rounds, self._nowhere = now - 99, 0, 0
-        self._below_look, self._lured = -99.0, (0, -99.0)
+        self._below_look = -99.0
+        self._look_until = -99.0
         return "cross"
 
     def _watch_the_wall(self, frame, c, now):
@@ -1773,7 +1962,7 @@ class Combat:
     def _heap_ahead(self, frame, now):
         """Just over the wall, and nothing hit yet: are the titans all further away? Then one more boost to them. Without
         this we would wait there until they come, or throw everything next to them."""
-        if self._gathered_at < now - 10 or self.kills.done or self._beat is not None or not self._gas_ok \
+        if self._still() or self._gathered_at < now - 10 or self.kills.done or self._beat is not None or not self._gas_ok \
                 or now - max(self._boosted_at, self._flipped_at) < 1.2 or len(self._far_heap) > 90 or self._spear.flying(now) or self._spear.there(now):
             return None
         tags = self._tags_around(frame)
@@ -1797,6 +1986,13 @@ class Combat:
         right below or behind us."""
         if not self._gate or self._hq_at is not None or self._tagged < 3 or not self._gate_thin():
             return
+        # inside the wall all the way around: we look 80 degrees down at most, so the spear lands 40 to 80 ahead of us, and the grapple takes us
+        # ahead too. One right below us is behind us then, and every spear missed it. Turned around it stands where the spear lands
+        most = self.c.get("aim_turn_inside", 180) if self._inside and self._first_part() else self.c.get("aim_turn_most", 60)
+        if self._still():       # the camera stays still out here, except for a little turn to the very last ones
+            most = self.c.get("aim_turn_still", 30)
+            if self.kills.left is None or self.kills.left > 4:
+                return
         tags = self._tags_around(frame)
         if not tags:
             return
@@ -1805,51 +2001,74 @@ class Combat:
             return
         self._aim_until = now + .5
         turn = math.atan2(math.sin(yaw - self._yaw), math.cos(yaw - self._yaw))
-        if self._apart((yaw, pitch), (self._yaw, self._pitch)) > math.radians(2):
+        if self._apart((yaw, pitch), (self._yaw, self._pitch)) > math.radians(2) and abs(turn) < math.radians(most):
             self._turn(turn, min(pitch, UP_LIMIT) - self._pitch)
 
     def _over_to_it(self, now):
         """One stands aside and does not come below us by itself: one boost that ends about over it."""
         a = self._aside
         wait, nobody = (.3, 1.0) if self._inside and self._first_part() else (self.c.get("tag_wait_seconds", 2), 1.5)
-        if a is None or self._stack_first() or now < self._lured[1] or now - a[2] > 1.0 or now - a[3] < wait or not self._nobody_below(now, nobody) \
+        if self._still():       # it comes to us by itself, mostly
+            wait = self.c.get("aside_wait", 4)
+        if a is None or self._stack_first() and not self._near_stack(a[1]) or now - a[2] > 1.0 or now - a[3] < wait or not self._nobody_below(now, nobody) \
                 or self._beat is not None or self._hunt is not None or self._shift_due or not self._gas_ok \
                 or self._gas < self.c.get("hunt_gas", .12) or now - self._boosted_at < 2.5 or self._spear.flying(now) or self._spear.there(now):
             return None
         yaw, away = a[:2]
-        did = self._off_the_wall(yaw, away, now)
+        did = self._outside_after_all(yaw, away, now)
         if did:
             return did
-        self._aside = None
+        self._aside = self._check = None
+        self._stack_overs += self._stack_first()
         self._turn_to(yaw)
-        # a boost 45 degrees up takes us about 300 away
-        up = min(75, max(self.c.get("hunt_boost_degrees", 40), math.degrees(math.acos(min(1, away / self.c.get("tag_boost_far", 420))))))
+        # a boost 45 degrees up takes us about 300 away (Outskirts and the headquarters; here it was measured)
+        up = self._boost_to(away - 30) if self._first_part() else \
+            min(75, max(self.c.get("hunt_boost_degrees", 40), math.degrees(math.acos(min(1, away / self.c.get("tag_boost_far", 420))))))
         self._hunt = dict(since=now, turns=0, best=None, yaw=None, seen=now, down=0.0, boosts=99)
         self._let_go_hooks()
         self.log.info("%s titans left, one stands %.0f aside", self.kills.left or "some", away)
         return self._boost("  one boost over to it", up)
 
-    def _off_the_wall(self, yaw, away, now):
-        """Inside, and the titan stands close to the wall: there the wall is in the way of spears and backflips. So away from the wall, it
-        comes after us (the player, 2026-12-31 21:36)."""
-        if not (self._inside and self._first_part()) or self._lured[0] >= self.c.get("wall_lures", 2):
+    def _outside_after_all(self, yaw, away, now):
+        """Inside, and the mark we see belongs to one that stands on the other side of the wall: the marks shine through it. Then back over
+        it at once. Until 1.2.46 it flew away from the wall twice first, so that the titan follows: on 2027-01-01 16:29 that cost 30 s for
+        one that stood outside, and 16:37 for one that stood inside at the wall. That one it now goes straight to: facing the wall, every
+        backflip takes us away from it, and the titan comes after us."""
+        if not (self._inside and self._first_part()) or now - self._placed > 6 or now - self._crossed_at < 3 or self._visits > 2:
             return None
-        room = -self._past_wall(self._spot[0] + away * math.sin(yaw), self._spot[1] + away * math.cos(yaw))
-        if room > self.c.get("wall_room", 250):
+        behind = self._past_wall(self._spot[0] + away * math.sin(yaw), self._spot[1] + away * math.cos(yaw))
+        if behind < self.c.get("outside_sure", 120):
             return None
-        self._lured = self._lured[0] + 1, now + self.c.get("lure_seconds", 7)
-        self._aside = self._hunt = None
-        self._let_go_hooks()
-        self._turn_to(math.pi)
-        self.log.info("  the titan is %.0f from the wall -> away from the wall, so that it follows", max(0, room))
-        return self._boost_up("  one boost into the town", 30)
+        self.log.info("  its mark shines through the wall, it stands about %.0f outside", behind)
+        return self._to_the_other_side("the last one is", now, False)
+
+    def _below_reach(self):
+        """Up to how far aside one counts as below us. Inside the wall the camera turns to the last ones, so that is where the spear still
+        gets them from up here: the grapple to the spear takes us there as well, a boost to one so near took 7 s."""
+        near = self.c.get("tag_near", 130)
+        if not (self._inside and self._first_part()):
+            return near
+        high = self._up.at(0) if self._up.h is not None else 400
+        return max(near, min(self.c.get("inside_near_most", 280), self.c.get("inside_near", .65) * high))
+
+    def _boost_to(self, away):
+        """How steep a boost has to be that ends over something that far away. Measured on 2027-01-01: one takes us about 680 (it flew over
+        titans 411, 304 and 248 away, and was 248, 178 and 150 behind them)."""
+        return min(76, max(self.c.get("hunt_boost_degrees", 40), math.degrees(math.acos(min(1, away / self.c.get("boost_reach", 680))))))
+
+    def _mark_away(self, pitch):
+        """Like _away, but the mark hangs about 60 above the ground."""
+        high = self._up.at(0) if self._up.h is not None else 400
+        return max(60, high - 60) / math.tan(max(math.radians(5), min(pitch, math.radians(89))))
 
     def _nobody_below(self, now, seconds):
         return self._last_ones() and now - self._below_at > seconds
 
     def _hunt_due(self, now):
         """Nobody below us for a while: look around for the ones that are left."""
-        return self._beat is None and not self._shift_due and not self._stack_first() and now > max(self._hunt_again, self._lured[1]) and self._nobody_below(
+        if self._still() and now - self._below_at < self.c.get("still_seconds", 15):
+            return False
+        return self._beat is None and not self._shift_due and not self._stack_first() and now > self._hunt_again and self._nobody_below(
             now, 1.6 if self._gate and self._tagged >= 3 and self._hq_at is None else self.c.get("hunt_empty_seconds", 3)) \
             and self._gas > self.c.get("hunt_gas", .12)
 
@@ -1872,14 +2091,16 @@ class Combat:
         backflip, while we are high up. One is near = stay up here, it comes to us by itself. All far away = up to
         hunt_boosts boosts in a row, then look down again and backflip before we land. None = nothing to do yet."""
         up = now - max(self._flipped_at, self._boosted_at, self._arrived_at)
-        if self._hunt is None and up > 1:
+        high_up = self._inside and self._first_part() and self._high_enough_to_look(frame, now)
+        if self._hunt is None and up > 1 and not high_up:
             return None     # wait for the next backflip
-        if self._hunt is not None and self._hunt["boosts"] and now - self._boosted_at < 1.7:
+        if self._hunt is not None and self._hunt["boosts"] \
+                and now - self._boosted_at < (self.c.get("inside_boost_seconds", 1.2) if self._inside and self._first_part() else 1.7):
             self._hunt["seen"] = now    # not looked for it meanwhile
             self._walk()
             self.safety.sleep(.03)
             return "hunt"
-        if up > self.c.get("hunt_air_seconds", 3.2):
+        if up > self.c.get("hunt_air_seconds", 3.2) and not high_up:
             return self._end_hunt(now, 0)
         t = self._look_for_it(frame, now, "on the gear")
         h = self._hunt
@@ -1897,6 +2118,8 @@ class Combat:
             if not self._gas_ok:
                 return self._end_hunt(now, 0)
             town = self._gate and self._hq_at is None
+            if town and self._inside and self._first_part() and now - self._here_at < self.c.get("here_look_seconds", 6):
+                return self._end_hunt(now, 2)       # one was right below us just now: looking ahead we don't see it, so down again
             if town and self._inside:       # the middle of the town is where most of it can be seen from
                 x, z = self._spot[0], self._spot[1] + self.c.get("wall_behind", 130) + self.c.get("town_middle", 600)
                 if math.hypot(x, z) > 350:
@@ -1904,7 +2127,7 @@ class Combat:
                     self._turn_to(math.atan2(-x, -z))
                     return self._boost("  nobody to be seen from here -> one boost to the middle of the town", ahead)
             if town and (self._inside or math.hypot(*self._spot) <= self.c.get("hunt_leash", 600)) and self._last_ones() and now - self._crossed_at > 8 and not self._sure_inside():
-                if now - self._here_at < 4:     # there was one, nearly below us: looking about level we don't see it
+                if now - self._here_at < (self.c.get("here_seconds", 10) if self._inside and self._visits == 1 else 4):     # there was one, nearly below us: looking about level we don't see it
                     return self._end_hunt(now, 2)
                 return self._to_the_other_side("nobody to be seen here, so they must be", now)
             h["boosts"] += 1
@@ -1917,9 +2140,12 @@ class Combat:
             return self._boost("  nobody to be seen from here -> one boost ahead", ahead)
         near = (self._away(t[1]) < self.c.get("tag_close", 450) if self._gate and self._tagged >= 3 and not t[2] else
                 t[1] > math.radians(self.c.get("hunt_close_degrees", 20))) or t[2] > self.c.get("hunt_close_size", .035)
-        if self._first_part() and not t[2] and self._up.h is not None:      # the nearer, the steeper: we flew far past the near ones
-            away = max(60, self._up.at(0) - 60) / math.tan(max(t[1], math.radians(5)))
-            ahead = close = max(ahead, min(72, math.degrees(math.acos(min(1, away / self.c.get("hunt_boost_far", 700))))))
+        if self._inside and self._first_part() and not t[2] and self._away(t[1]) < self._below_reach():
+            self.log.info("  it is %.0f from us, near enough for a spear from up here", self._away(t[1]))
+            self._below_at = now
+            return self._end_hunt(now, 1)
+        if self._first_part():      # the nearer, the steeper: we flew far past the near ones
+            ahead = close = max(ahead, self._boost_to(self._mark_away(t[1])))
         between = self._wall_between(frame, h, t, now)
         if between == "look":
             self.safety.sleep(.02)
@@ -1928,7 +2154,7 @@ class Combat:
             self.log.info("  the wall is in between, %.0f away", between)
             return self._to_the_other_side("it is", now, math.cos(self._yaw) < 0)
         if self._gas_ok and not t[2]:
-            did = self._off_the_wall(self._yaw, self._away(t[1]), now)
+            did = self._outside_after_all(self._yaw, self._mark_away(t[1]), now)
             if did:
                 return did
         if near and self._gate and self._tagged >= 3 and self._hq_at is None:
@@ -1942,15 +2168,37 @@ class Combat:
             if near:    # it did not come: over to it, but not over it
                 self._near_rounds, h["boosts"] = 0, 99
                 return self._boost("  it is near, but does not come -> a flat boost to it", close)
+            if self._inside and self._first_part() and self._mark_away(t[1]) < self.c.get("boost_reach", 680):
+                h["boosts"] = 99    # this one ends over it, so look down then
             return self._boost("  boost towards it", ahead)
         self._walk()
         self.safety.sleep(.03)
         return "hunt"
 
+    def _high_enough_to_look(self, frame, now):
+        """Inside the wall: so high up that there is time to look around, also without a backflip just before. On 2027-01-01 it fell for
+        6 s from 600 to 1,200 high, looking at the empty ground, and then took a boost away from the titan."""
+        if self._hunt is None:
+            if self._pitch < UP_LIMIT - .02:
+                return now < self._look_until
+            high = None
+            if now - self._place_tried > .3:
+                seen = self._find_place(frame, now)
+                if seen:
+                    high = seen[0]
+                    self._up.step(now, high)
+            if high is None and self._dist is not None and self._dist_sure > .6 and now - self._dist_at < .2:
+                high = min(1300, self._dist * math.sin(self._pitch))
+            # half a second is left at the end to look down again and for the backflip
+            self._look_until = now + math.sqrt(max(0, high - 250) / 60) - .5 if high is not None else -99.0
+            return now + .8 < self._look_until
+        return now < self._look_until
+
     def _wall_between(self, frame, h, t, now):
         """The mark of a titan shines through the wall. So look over it, where the middle of the wall would be: is there
         something nearer than the titan? (2026-12-31 19:00 it boosted into it.) "look" = still looking, None = no wall."""
-        if not self._first_part() or h.get("free") or self._up.h is None or t[2] or self._sure_inside():
+        if not self._first_part() or h.get("free") or self._up.h is None or t[2] \
+                or self._inside and (now - self._crossed_at < 3 or math.cos(self._yaw) < .3):
             return None
         if "peek" not in h:
             high = self._up.at(0)       # the mark hangs about 60 above the ground
@@ -2018,7 +2266,7 @@ class Combat:
         if self._gather is None:
             now = time.monotonic()
             self._gather = dict(stage="route", boosts=0, since=now)
-            self.log.info("gathering: %s", "two boosts to the wall, backflips, then %d over it" % self.c.get("wall_across", 2) if self._gate else "%d boosts across the map so that the titans follow (%s)" % (
+            self.log.info("gathering: %s", "two boosts to the wall, backflips, then %d over it" % self.c.get("wall_across", 1) if self._gate else "%d boosts across the map so that the titans follow (%s)" % (
                 len(self.c["gather_route"]), self.c.get("route", "own route")))
         return True
 
@@ -2058,7 +2306,8 @@ class Combat:
         over = (self._gather or {}).get("overs", 0)
         self._gather = None
         # after two boosts over the wall we are that much further out than after one
-        self._spot = [0.0, self.c.get("wall_second_boost", 450) if self._gate and over > 1 else 0.0]
+        if not self._gate or time.monotonic() - self._placed > 12:       # else the ground has just told where we are
+            self._spot = [0.0, self.c.get("wall_second_boost", 450) if self._gate and over > 1 else 0.0]
         self._inside, self._cross, self._far_heap = False, None, []
         return "gather"
 
@@ -2069,7 +2318,48 @@ class Combat:
             x, z = self._spot
             if self._inside:
                 return self._turn_to(math.pi if self._past_wall(x, z) > -300 else self._yaw)
-            self._turn_to(math.atan2(-x, -z) if math.hypot(x, z) > 250 else 0.0)
+            self._turn_to(math.atan2(-x, -z) if math.hypot(x, z) > 250 and not self._still() else 0.0)
+
+    def _find_place(self, frame, now):
+        """Shiganshina outside the wall, looking straight down: the ground tells where we are and which way we look. Before, the
+        macro only added up its own turns: on 2027-01-01 00:55 it was 20 to 32 degrees off without knowing it, and missed the wall.
+        Returns (height, how far outside of the wall) or None."""
+        self._place_tried = now
+        if not self._gate or self._hq_at is not None or self._pitch < UP_LIMIT - .02 or not self.c.get("ground_map", True):
+            return None
+        known = ground.get()
+        seen = known.where(frame, self._pitch) if known is not None and frame is not None else None
+        if seen is None:
+            return None
+        yaw, high, right, out, n = seen
+        off = math.degrees(math.atan2(math.sin(yaw - self._yaw), math.cos(yaw - self._yaw)))
+        if abs(off) > 3:
+            self.log.info("  the ground shows: we look %.0f degrees further to the %s than we thought -> set right (%d spots)",
+                          abs(off), "right" if off > 0 else "left", n)
+        elif self._placed < 0:
+            self.log.info("  the ground is recognized (%d spots, %.0f ms): %.0f outside of the wall, %.0f high", n, known.took * 1000, out, high)
+        self._yaw += math.radians(off)
+        self._spot = [right, out - self.c.get("wall_behind", 130)]
+        self._placed, self._facing_sure = now, True
+        return high, out
+
+    def _check_place(self, frame, now):
+        """Outside the wall, rising after a backflip: nothing to do for a second, so look where we are. That takes a tenth of a second."""
+        if not (self._first_part() and self._beat is None and self._cross is None and self._hunt is None
+                and self._pitch > UP_LIMIT - .02 and .35 < now - self._flipped_at < .9 and now - self._boosted_at > 1.2):
+            return
+        every = self.c.get("ground_look_seconds", 6)
+        if now - self._place_tried > (every if now - self._placed < 30 else every / 2):
+            self._find_place(frame, now)
+
+    def _to_the_hole(self):
+        """Which way the hole in the wall is from here (it is at 0 and wall_behind behind where the fight usually begins)."""
+        return math.atan2(-self._spot[0], -self.c.get("wall_behind", 130) - self._spot[1])
+
+    def _still(self):
+        """Outside the wall the camera never turns to the side: it looks straight down, away from the wall, until we go back over it
+        (the player, 2027-01-01 00:27 and 00:58). Only when nobody was found inside either, it may look around out here."""
+        return self._first_part() and not self._inside and not self._visits and self.c.get("fight_still", True)
 
     def _moved(self, by):
         """Roughly where we are since the gathering ended (to the right and ahead of the way we looked at the start)."""
@@ -2133,7 +2423,7 @@ class Combat:
         had us (run of 17:22). It starts about 250 high then and every one brings us about 270 up (1,013 after three of them in
         the run of 17:30, far too high for the spears), the wall is 460. Up again only when we surely read that we were lower."""
         since, step = now - self._boosted_at, g.setdefault("step", "there")
-        over, most = self.c.get("wall_across", 2), self.c.get("wall_over_most", 4)
+        over, most = self.c.get("wall_across", 1), self.c.get("wall_over_most", 4)
         there, flips = self.c.get("wall_up", [25, 32]), self.c.get("wall_hops", 2)
         ready = since > (2.2 if g["boosts"] else 0) and self._gas_ok or since > 5
         if step == "there":
@@ -2285,6 +2575,12 @@ class Combat:
                     away = max(0, (away or self.c.get("wall_left", 450)) - g.get("gone", 0))
                 why = self._over_the_top(w, away, time.monotonic())
                 now = time.monotonic()
+                if why is None and now - w["at"] > .1 and now - self._place_tried > .1:     # the ground out there below us = it is behind us
+                    w["tries"] = w.get("tries", 0) + 1
+                    seen = self._find_place(frame if w["tries"] == 1 else self.inp.capture.grab(), now) if w["tries"] < 4 else None
+                    if seen and seen[1] > self.c.get("wall_past", 60):
+                        why = "%.0f outside of the wall" % seen[1]
+                    now = time.monotonic()
                 if why is None:
                     self.safety.sleep(.005)
             if why:
@@ -2337,7 +2633,8 @@ class Combat:
                 return "past the wall, it was still %.0f away," % away if away else "over the wall"
             if since < self.c.get("wall_glide_most", 4.5):
                 return None
-        if since > self.c.get("wall_pass_most", 3.2) + (1 if on_it else 0):
+        # not seen how far it was: it is 160 to 190 mostly, and that takes 1.4 s. After 3.2 s we came down 1,150 behind it (2027-01-01 00:53)
+        if since > self.c.get("wall_blind_seconds", 1.6) + (1 if on_it else 0):
             return "the wall must be behind us"
         return None
 
@@ -2407,7 +2704,7 @@ class Combat:
         g["seen"], g["glanced"], g["up"] = [], False, up      # up: the same again when it does not go off
         log.save_frame(frame, "boost%d" % g["boosts"], ext="jpg", keep=40)
         return self._boost("boost %d of %d %s, %.0f degrees up" % (
-            g["boosts"], max(g["boosts"], len(self.c.get("wall_up", [25, 32])) + self.c.get("wall_across", 2)), why, up), up)
+            g["boosts"], max(g["boosts"], len(self.c.get("wall_up", [25, 32])) + self.c.get("wall_across", 1)), why, up), up)
 
     def _look_at_wall(self, g, now, pitch):
         """Look there and collect the number under the crosshair; what was read while looking elsewhere is thrown away. Only
@@ -2486,7 +2783,7 @@ class Combat:
                 if did:
                     return did
                 g["since_flips"] = now - 9      # now
-            if not g.get("turned"):     # every backflip takes us a bit back: that must not be over the wall again
+            if not g.get("turned") and self.c.get("turn_behind_wall", False):     # every backflip takes us a bit back: that must not be over the wall again
                 g["turned"] = True
                 self._turn_to(math.pi)
         if self._dist is not None and self._height() is not None:
@@ -2496,6 +2793,11 @@ class Combat:
         if g["flips"] >= flips:
             high = self._gate and flips and self._dist is not None and self._height() is not None \
                 and self._height() > self.c.get("wall_fight_height", 600)      # they gather while we fall
+            if self._gate and flips and self.c.get("gather_below", True):
+                did = self._wait_for_them(frame, g, now)
+                if did:
+                    return did
+                return self._end_gather("they are below us, %d boosts and %d double backflips" % (g["boosts"], g["flips"] + g.get("hops", 0) + g.get("waits", 0)))
             if now - self._flipped_at > (2.5 if high else .4):
                 return self._end_gather("%d boosts and %d double backflips" % (g["boosts"], g["flips"] + g.get("hops", 0)))
         elif (self._gas_ok and now - self._flipped_at > 1) or now - max(self._flipped_at, g["since_flips"]) > 3:
@@ -2504,6 +2806,37 @@ class Combat:
                 g["flips"], flips, "%.0f" % g["high"] if "high" in g else "?"))
         self.safety.sleep(0.03)
         return "gather"
+
+    def _wait_for_them(self, frame, g, now):
+        """Over the wall, down and one backflip: now look down and let the titans gather below us while we go up and come down again. The
+        orders and flares go off meanwhile, and the fight begins on the way down. No further backflips: until 1.2.43 there were up to
+        three, the last ones 1000 to 1900 high where nothing can be read any more, and the first spear came 20 s after the boost
+        (2027-01-01 14:03 and 14:06). None = on with the fight."""
+        w = g.setdefault("wait", dict(since=now, looked=-9.0, here=None, aside=now))
+        since = now - self._flipped_at
+        if self._pitch < UP_LIMIT - .02:
+            self._camera_down()
+        elif since > self.c.get("hover_most_seconds", 2.4):
+            self.log.info("  %.1f s above them -> attacking on the way down", now - w["since"])
+            self._flare_rest = max(self._flare_rest, now + 2)
+            return None
+        elif since > .3 and (self._flaring is not None or now < self._flare_busy or since < 1.2) and self._flare(frame, now):
+            pass        # the next one comes after the first spear: two in a row took 4 s
+        elif since > .3 and now - w["looked"] > .2:
+            w["looked"] = now
+            if self._placed < 0 and now - self._place_tried > .5 and since < 1.5:
+                self._find_place(frame, now)
+            near = self.c.get("gather_near", 120)
+            away = [self._away(t[1]) for t in self._tags_around(frame) if not self._behind_the_wall(*t)]
+            if any(a <= near for a in away):
+                w["here"] = w["here"] or now
+            if any(near < a < 600 for a in away):
+                w["aside"] = now
+            if w["here"] and now - w["aside"] > .6 and since > self.c.get("hover_least_seconds", 1.5):
+                self.log.info("  %.1f s above them, all together below us -> attacking", now - w["since"])
+                self._flare_rest = max(self._flare_rest, now + 2)
+                return None
+        return self._wait()
 
     # -- open field: fight from above ------------------------------------------
     def _open_field(self, frame, hud, spears):
@@ -2514,6 +2847,10 @@ class Combat:
         3. only then backflip.
         Nothing else is a reason for a backflip, except really being about to land between the titans."""
         now = time.monotonic()
+        if self._only_shift(hud, now):
+            self._let_go_hooks()
+            self.safety.sleep(.03)
+            return "only_shift"
         vision.MARKS[0] = self._first_part()
         last, since = self._gear_ticks
         self._gear_ticks = now, since if now - last < 2 else now
@@ -2526,16 +2863,23 @@ class Combat:
             did = self._cross_on(frame, now)
             if did:
                 return did
-        did = self._rise(now) or self._off_the_ground(now) or self._off_the_roof(now)
+        did = self._rise(now) or self._off_the_ground(now) or self._off_the_roof(now, frame)
         if did:
             return did
         if self._from_below and self._beat is None and self._hunt is None:
             # in the run of 2026-12-31 18:42 it used skill 5 right after getting up, 100 high, and was on the ground again
             if self._pitch < math.radians(78):
                 self._camera_down()
-            if now - self._boosted_at < 4:
-                return self._flip_up("higher up before the next attack") if self._gas_ok else self._wait()
-            self._from_below = False
+            if self._inside and now - self._boosted_at > 1.2 and now - self._place_tried > .25:
+                seen = self._find_place(frame, now)
+                if seen:
+                    self._up.step(now, seen[0])
+                    if seen[0] > self.c.get("high_enough", 350):       # 600 and 1,200 high it flipped once more, and then fell for 6 s
+                        self._from_below = False
+            if self._from_below:
+                if now - self._boosted_at < 4:
+                    return self._flip_up("higher up before the next attack") if self._gas_ok else self._wait()
+                self._from_below = False
         if self._last_ones():
             if self._beat is not None and self._fetching():
                 self._below_at, self._below_none = now, 0   # its timing counts, so look after the backflip
@@ -2547,10 +2891,11 @@ class Combat:
             did = self._heap_ahead(frame, now)
             if did:
                 return did
+        self._check_place(frame, now)
         why = self._cross_due(now)
         if why:
             return self._to_the_other_side(why, now)
-        did = self._gate and self._last_ones() and self._over_to_it(now)
+        did = self._gate and self._last_ones() and self._over_to_it(now) or self._make_sure(now)
         if did:
             return did
         fetch = not self._shifted and not self._gate
@@ -2560,6 +2905,13 @@ class Combat:
                 return did
         if self._pitch < math.radians(78) and now > self._aim_until:
             self._camera_down()
+        elif self._inside and self._first_part() and now - self._up.read_at > 1.2 and now - self._place_tried > .6 \
+                and now - max(self._flipped_at, self._boosted_at) > 1.5:
+            seen = self._find_place(frame, now)     # no number under the crosshair for a while: then the ground tells how high we are
+            if seen:
+                self._up.step(now, seen[0])
+        if self._first_part() and not self._inside and now > self._aim_until and self._hunt is None and abs(math.sin(self._yaw / 2)) > .02:
+            self._turn_to(0.0)      # always facing away from the wall, so that it is right behind us (the player, 2027-01-01 00:27)
         if self._beat is not None:  # something was just used: grapple in, then flip up
             did = self._finish_beat(frame, now)
             if did:
@@ -2587,7 +2939,8 @@ class Combat:
         if self._shift_due:  # the bar is full: use nothing else, stay above them and press shift until it starts
             self._let_go_hooks()
             return self._stay_low(now)
-        if now < self._quiet_until:
+        early = now < self._quiet_until
+        if early and not self._at_once(frame, spears):
             self._let_go_hooks()
             return self._wait()
         if self._nobody_below(now, 1.5) or self._fetching() and (self._below_none >= 2 or self._fetched and now - self._below_seen > 1.5):  # nothing to hit: stay in the air until they come or we look around
@@ -2614,6 +2967,7 @@ class Combat:
         if self._diving:  # grapple all the way down to them first
             if not self._close_enough(now, key):
                 self._pull()
+                self._boost_down(now, None)
                 soon = self._up.h is not None and self._up.v < 0 and self._up.at(.4) < 230
                 if not self._watch_numbers(lambda now: self._close_enough(now, key), .4 if soon else .1):
                     return "pull"
@@ -2627,8 +2981,16 @@ class Combat:
         ahead = self.c.get("spear_skill_ahead", .5) if self._first_part() and key in self.k.get("spear_skills", ["3"]) else 0
         if self._dist is not None and self._confirmed(now) and self._from_there(reach, ahead) is False:
             self._pull()
+            self._boost_down(now, None)
             self._watch_numbers(lambda now: self._landing() or self._from_there(reach, ahead))
             return "pull"
+        if self._inside and self._first_part() and key == "m1":      # after a boost or so: first the grapple down, then the spear. From 800 up none ever hit
+            high = self._up.h if self._confirmed(now) else self._dist if self._dist is not None and now - self._dist_at < .6 else None
+            if high is not None and high > self.c.get("inside_spear_high", 520):
+                self._pull()
+                self._boost_down(now, None)
+                self._watch_numbers(lambda now: self._landing() or self._dist is not None and self._dist < 480, .1)
+                return "pull"
         return self._use(frame, key, now)
 
     def _use_and_flip(self, frame, key, now):
@@ -2700,7 +3062,8 @@ class Combat:
         late["less"] = late["less"] + 1 if same is not None and same < .8 else 0
         if late["less"] >= 2:
             self._late = None
-            lands = late["at"] + 1.3 + flight(late["far"])
+            # Shiganshina: it left just as we did the backflip, close above them. Until 1.2.48 .9 s too much were counted here
+            lands = late["at"] + 1.3 + (flight(min(late["far"], 250), 0) if self._first_part() else flight(late["far"]))
             self.log.info("  that spear left after all -> waiting until it has popped")
             self._shots["spears"] += 1
             self._exploding(min(max(lands, now - .5), now + 1))
@@ -2708,6 +3071,19 @@ class Combat:
             self._late = None
             return None
         return self._wait()
+
+    def _at_once(self, frame, spears):
+        """Shiganshina: the next spear right after the backflip, like a person would (the player, 2027-01-01 21:06). Until the last one
+        has exploded M1 may do nothing, so it is pressed again and again until then, and the grapple goes on meanwhile."""
+        return self._first_part() and self.c.get("spear_at_once", True) and not self._shift_due and self._flare_busy < time.monotonic() \
+            and spears >= .06 and self._what_next(frame, spears) == "m1"
+
+    def _leaves_in(self, b, now):
+        """Seconds until the spear of this M1 leaves: about 1.3 after the click that the game took. Was it one before the last spear had
+        exploded? Then sooner; how much sooner, the last ones tell."""
+        if b.get("taken", 0) > b.get("first", 0):
+            return b["taken"] + max(SOONER) - now
+        return self.c.get("spear_leaves_after", 1.3) - (now - b["at"])
 
     def _exploding(self, popped_at):
         """The number of a spear is gone since popped_at: it explodes in a moment."""
@@ -2773,6 +3149,7 @@ class Combat:
         room: they pop 173 away from us, and from 155 high it was on the ground right after them."""
         low = self._up.at(.1)
         near = 230 if key in self.k.get("spear_skills", ["3"]) else self.c.get("close_skill_height", 125)
+        near += max(0.0, -self._up.v - 420) * .15
         if self._first_part() and not self._confirmed(now) and self._up.v < 0 and now - self._up.read_at < 3:
             return low <= near + 40     # nothing readable among the marks: by reckoning, or we dive right between them
         return self._confirmed(now) and low <= near or self._landing()
@@ -2811,12 +3188,16 @@ class Combat:
             return False        # too long ago, then the height is only a guess
         b = self._beat
         if self._spear.there(now):      # one sticks a bit aside: its number decides, but not until we are among them
-            want = self.c.get("breach_flip_spear", 80)
+            want = self.c.get("breach_flip_spear", 110)
         elif b is not None and b["off"] and b["key"] in ("m1", "spear", "3"):   # its number can't be read
             # before it has landed it can't pop: up at once then, and we have to come down for it once more
-            want = self.c.get("breach_flip_unseen", 165) if now > b["lands"] - .1 else self.c.get("breach_flip_spear", 80)
+            want = self.c.get("breach_flip_unseen", 165) if now > b["lands"] - .1 else self.c.get("breach_flip_spear", 110)
+        elif b is not None and b.get("taken") and not b["off"] and -.35 < self._leaves_in(b, now) < .6:
+            want = self.c.get("breach_flip_wait", 125)      # it leaves now: a backflip before that costs a whole round
+        elif b is not None and b["key"] == "m1" and .9 < now - b["at"] < 1.7:
+            want = self.c.get("breach_flip_leaving", 165)    # it leaves any moment: thrown during the backflip it sticks, and we had to come back for it
         # not read for a while: the hook may have pulled us faster than reckoned (real height up to 60 less in the simulation)
-        want += self.c.get("flip_unsure", 60) * min(1.0, max(0.0, known - .15))
+        want += self.c.get("flip_unsure", 60) * min(1.0, max(0.0, known - .15)) + max(0.0, -up.v - 420) * .08
         return up.at(self.c.get("flip_ahead", .1)) < want
 
     def _soon_in_range(self, now, seconds=.6):
@@ -2836,6 +3217,22 @@ class Combat:
     def _time_to_pull(self, b, now):
         """A spear flies for 1.5 to 5 s. Pulled down the whole time we would be between the titans before it arrives and
         had to backflip too early, so start as soon as the grapple brings us close just when the spear is there."""
+        # Shiganshina, always in this order (the player, 2027-01-01 00:33 and 15:45): grapple, then the spear leaves, then the backflip.
+        # The spear leaves 1.3 s after M1, so the grapple begins as soon after the click as we are then still high enough. It also
+        # leaves lower that way and lands nearer: the camera looks 80 degrees down at most, from 450 high that is 80 ahead of us, and
+        # they stand about 35 ahead. (1.2.45 waited with the click instead: 1.5 s slower each time, and the grapple came last.)
+        if b["key"] == "m1" and self._first_part() and not b["off"] and (self._pull_since is None or b.get("taken")):
+            t, h = self._leaves_in(b, now), self._up.at(0)
+            if b.get("taken"):      # the grapple began right after the backflip: how hard it pulls is different each time, so look again and again
+                if h is None:
+                    return t <= .7
+                if t > .1 and now - self._up.read_at > self.c.get("fight_blind", 1.5):
+                    return False        # no number for a while: not further down without knowing how high we are
+                # as if we let go now: only falling. So the grapple starts at once and keeps us low, instead of going up 250 and waiting there
+                return t <= .1 or h + self._up.v * t - self.c.get("fight_coast", 130) / 2 * t * t > self.c.get("fight_low", 220) + (30 if self._pull_since is None else 0)
+            if t <= .3 or h is None and t <= .7:
+                return True
+            return h is not None and h + self._up.v * t - self.c.get("fight_pull", 400) / 2 * t * t > self.c.get("spear_leaves_high", 190)
         left, h = b["lands"] - now, self._up.at(0)
         if self._pull_since is not None or left <= 0 or h is None or self._spear.there(now):
             return True
@@ -2864,6 +3261,30 @@ class Combat:
             self._pull_since = now
         self._up.pulled = True
         self._pulled_at = now
+
+    def _boost_down(self, now, b):
+        """SPACE held while the grapple pulls us down, in the fight of Shiganshina (the player, 2027-01-01 15:49: hold it, no double
+        tap, that would be a boost). b = the spear or skill we wait for, None = on the way down for the next one. Not before a spear
+        has left when that would bring us down too soon for it, and not on the last bit before a skill from close by."""
+        key, up = self.k["boost"], self._up
+        if not self._first_part() or not self.c.get("fight_boost", True):
+            return
+        if b is None:
+            want = up.h is not None and up.h > self.c.get("boost_down_least", 330)
+        elif b["key"] == "m1" and not b["off"]:
+            t = self._leaves_in(b, now)
+            want = up.h is not None and (t <= 0 or up.h + up.v * t - (self.c.get("fight_pull", 400) + 250) / 2 * t * t > self.c.get("spear_leaves_high", 190))
+        else:
+            want = self._spear.there(now) or up.h is None or up.h > 200
+        if key in self.inp.held:
+            if not want or self._gas < .05:
+                self.inp.up(key)
+                up.boost(False)
+        elif want and self._gas_ok and self._gas > .12 and now - self._spaced > .6 and now - max(self._boosted_at, self._flipped_at) > .5:
+            self._spaced = now
+            self._gas_was = self._gas_ok
+            self.inp.down(key)
+            up.boost(True)
 
     def _watch_numbers(self, over, seconds=.1):
         """A picture of the whole window comes about 8 times a second, too slow to backflip at the right moment. So
@@ -2920,6 +3341,7 @@ class Combat:
         if self._hits_here(key):
             self._let_go_hooks()
         if key == "m1":
+            self._beat.update(first=now, taken=self._quiet_until if self._first_part() and now < self._quiet_until else 0)
             self._aim_at_it(frame, now)
             self.inp.tap(self.k["slash"], hold=0.04)
             self._spear.fire(time.monotonic(), self._far(.9))
@@ -2960,13 +3382,25 @@ class Combat:
             if key == "m1" and since < 1.1:
                 self._aim_at_it(frame, now)
             went = self._went_off(b, frame, now, since)
+            if not went and b.get("taken", 0) > b.get("first", 0) and self._spear.there(now):      # the last one did not pop after all
+                self._beat = b = self._new_beat("spear", now, frame)
+                key, since, went = "spear", 0.0, None
+            if not went and b["at"] < b.get("taken", 0) and now > min(b["at"] + .25, b["taken"]) and not self._landing():
+                self.inp.tap(self.k["slash"], hold=0.04)
+                self._spear.fire(time.monotonic(), self._far(.9))
+                b.update(at=now, lands=self._spear.lands)
+                went, since = None, 0.0
             if went:
                 b["off"], self._idle, self._fails = True, 0, 0
                 if key == "m1":
                     self._spear.left(b["left_at"], self._far(b["left_at"] - now))
                     b["lands"] = self._spear.lands
                     self._shots["spears"] += 1
-                    self.log.info("  the spear is on its way (one less after %.1f s)", since)
+                    self.log.info("  the spear is on its way (one less after %.1f s%s)", since,
+                                  ", %.1f s after the backflip" % (b["left_at"] - self._flipped_at) if self._first_part() else "")
+                    if b.get("taken", 0) > b.get("first", 0):
+                        SOONER.append(max(0.0, min(1.5, b["left_at"] - b["taken"])))
+                        del SOONER[:-3]
             elif went is False and key == "m1":
                 if self._spear.there(now):  # nothing leaves while an older one still sticks somewhere: get that one first
                     self.log.info("  M1 did nothing, a spear still sticks %.0f away -> grapple in", self._spear.both.spear.n)
@@ -3015,8 +3449,12 @@ class Combat:
             if why is None:
                 return "pull"
         if why is None:
-            if since > self.c.get("pull_after", {}).get(key, .1) and self._time_to_pull(b, now):
-                self._pull()
+            if now - b.get("first", b["at"]) > self.c.get("pull_after", {}).get(key, .1) and self._time_to_pull(b, now):
+                # without W until the spear has left: it lands ahead of us anyway, and W takes us even further past the ones below us
+                self._pull(walk=b["off"] or not b.get("taken"))
+                self._boost_down(now, b)
+            elif b.get("taken") and not b["off"] and self._pull_since is not None:
+                self._let_go_hooks()
             why = self._watch_numbers(self._beat_over, self._keep_looking(b))
         if why is None:
             return "pull"
@@ -3059,6 +3497,8 @@ class Combat:
         now = time.monotonic()
         if b["off"] and self._soon_in_range(now):
             return .6
+        if b["at"] < b.get("taken", 0):     # until the next M1
+            return max(.02, min(.1, b["taken"] - now))
         left = self._spear.time_left() if self._spear.there(now) else None
         if left is not None and left < .5:
             return left + .3
@@ -3068,9 +3508,11 @@ class Combat:
 
     def _gas_again(self):
         """Is the gas ready for a backflip? If the last whole picture said no, look again right now."""
-        if not self._gas_ok:
+        if not self._gas_ok and not (self._first_part() and self._gas_was and time.monotonic() - self._spaced < 2):
             frame = self.inp.capture.grab()
             self._gas_ok = frame is not None and vision.boost_ready(frame) and vision.gas_left(frame) > .01
+        elif not self._gas_ok:
+            self._gas_ok = True
         return self._gas_ok
 
     def _beat_over(self, now):
@@ -3108,6 +3550,9 @@ class Combat:
         fresh = self._dist is not None and self._dist < 1300 and now - self._dist_at < .05 and self._pitch > math.radians(60)
         height = self._dist * math.sin(self._pitch) if fresh else None
         self._up.step(now, height)
+        # how much the numbers may change until the next picture: as much as we really fall. Always the most we could fall made the
+        # reading jump around in the simulation
+        numbers.RATE[0] = max(numbers.FASTEST, min(1000.0, -1.25 * self._up.v)) if self._first_part() else numbers.FASTEST
         if height is not None:
             self._low = self._low + 1 if height < 60 else 0
             self._ground = self._ground + 1 if height < 25 else 0
@@ -3134,14 +3579,19 @@ class Combat:
         self._face_the_heap()
         return self._boost_up("on the ground (%.0f high): looking up and boosting" % self._dist, self.c.get("escape_degrees", 65))
 
-    def _off_the_roof(self, now):
+    def _off_the_roof(self, now, frame=None):
         """After the titan form: standing on something high (2026-12-29 13:48: 156 above the ground for 67 s, until the mission
         was given up). We never come down there, so no backflip, and only after a backflip it looks for the last ones.
         In the air it takes no more than about 5 s from one backflip to the next."""
-        quiet = now - max(self._boosted_at, self._flipped_at, self._fired_at, self._gear_ticks[1])
+        quiet = now - max(self._boosted_at, self._flipped_at, self._fired_at, self._gear_ticks[1], self._crossed_at if self._first_part() else 0)
         if self._beat is not None or self._hunt is not None or self._shift_due or not self._gas_ok or not self._last_ones() \
                 or quiet < (6 if self._nobody_below(now, 3) else 15):
             return None
+        if self._first_part() and frame is not None and now - self._place_tried > .5:
+            seen = self._find_place(frame, now)
+            if seen and seen[0] > 150:      # 533 and 860 high in the air on 2027-01-01, only the number under the crosshair was not to be read
+                self._up.step(now, seen[0])
+                return self._flip_up("nothing readable for %.0f s, the ground shows that we fly" % quiet)
         self._let_go_hooks()
         return self._boost_up("nothing happens up here for %.0f s, we must be standing on something -> boosting off" % quiet, 40)
 
@@ -3226,10 +3676,13 @@ class Combat:
         if not self._gathered or self._pulled_at < self._last_hop:      # the grapple down to them takes us back again
             self._moved(-60)
         self._last_hop = self._flipped_at
+        if self._up.v < -430:
+            self.log.info("  we fell %.0f a second", -self._up.v)
         self._up.flip()
+        numbers.RATE[0] = numbers.FASTEST
         self._watch_gas(1.1)
         if steep:
-            self._camera_down()
+            self._camera_down(whole=why.startswith("after skill"))
         self._sure = 0
         return "backflip"
 
@@ -3371,13 +3824,16 @@ class Combat:
         self._f = f
         kx = self.c["mouse_units_per_pixel"]
         ky = self.c.get("mouse_units_per_pixel_y") or kx * UP_DOWN
-        self.inp.move_relative(yaw * f * kx, pitch * f * ky, max_units=3000, pause=0.002)
+        # 3000 was the most for one turn. With a slow mouse in the game half a turn takes 7800: after "turn around" behind the wall we had only
+        # turned 70 degrees, did not know it, and went into the forest instead of back over the wall (2027-01-01 00:16)
+        self.inp.move_relative(yaw * f * kx, pitch * f * ky, max_units=30000 if self._gate else 3000, pause=0.002)
         self._yaw += yaw
         self._pitch = max(-UP_LIMIT, min(UP_LIMIT, self._pitch + pitch))
 
-    def _camera_down(self):
+    def _camera_down(self, whole=False):
         """Turn further down than the camera can go: now we know again where it looks."""
-        self._turn(0, 2 * UP_LIMIT)
+        # Shiganshina: a bit further than needed is enough, and much faster than always the whole way (not after a skill that levels it)
+        self._turn(0, max(math.radians(45), UP_LIMIT - self._pitch + math.radians(25)) if self._gate and not whole else 2 * UP_LIMIT)
         self._pitch = UP_LIMIT
 
     def _look_at_pitch(self, pitch):
@@ -3394,7 +3850,7 @@ class Combat:
             if key in self.inp.held:
                 self.inp.up(key)
         self._leg_since = self._trip_since = self._pull_since = None
-        self._up.pulled = False
+        self._up.pulled = self._up.boosted = False
 
     def _fly(self, size=0.0, gas=True):
         """Hook + boost + forward, held over many ticks while the aim keeps correcting. Every
@@ -3434,6 +3890,7 @@ class Combat:
 
     def _let_go_hooks(self):
         self._up.pulled, self._pull_since = False, None
+        self._up.boosted = False
         for key in (self.k["left_hook"], self.k["right_hook"], self.k["boost"]):
             if key in self.inp.held:
                 self.inp.up(key)
