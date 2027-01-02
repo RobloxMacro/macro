@@ -28,6 +28,7 @@ class Start:
         self._turned = None         # degrees that LOCK_UNITS turned us
         self._twice = None          # does the key have to be pressed twice in a new mission? None = not known yet
         self.faced = False          # the mountains told which way we look, before the first boost
+        self._gate = False          # Shiganshina
         self._sure = False          # the known value comes from two tests on this PC that said the same
         self._remember()
 
@@ -76,6 +77,7 @@ class Start:
         them took us before the first boost (2026-12-31 16:36). So the known mouse speed counts, one turn shows both whether
         shift lock is on and where the gate should be, and the camera is not levelled: we always spawn looking 4 degrees up."""
         self.faced = False
+        self._gate = True
         if not self._sure or not fresh:
             return self.prepare(fresh)
         right = self.c.get("gate_usual", 3)
@@ -106,6 +108,7 @@ class Start:
         if angle and not .8 < angle / (right + 12) < 1.25:
             self.log.info("the mouse turns us %.0f degrees instead of %.0f: measuring it again", angle, right + 12)
             self._turn(-right, 0)
+            self._gate = False      # somebody changed the mouse speed: what was sure before is not any more
             return self.prepare(False)
         frame = self.cap.grab()
         seen = None if frame is None else compass.get("gate").look(frame)
@@ -205,6 +208,11 @@ class Start:
                 again = self._careful()
                 # gas tanks right next to us slide only half as far as everything else, and that every time
                 r = again if again is not None and apart(again, r) < 1.15 and not self._sure else None
+            if r is not None and self._gate and self._sure and apart(r, known) < 1.4:
+                # the town and the titans in it slide differently: 1.65 instead of 1.3 on 2027-01-01 14:03, and half a turn went 46 degrees too far
+                self.log.info("  measured %.2f / %.2f, but %.2f / %.2f from before was sure -> keeping that", *r, *known)
+                self.c["mouse_units_per_pixel"], self.c["mouse_units_per_pixel_y"] = known
+                return
             if r is None and quick and apart(quick, known) < 2:
                 r = quick                               # better than an old value
         self.c["mouse_units_per_pixel"], self.c["mouse_units_per_pixel_y"] = r or known

@@ -10,6 +10,7 @@ import numpy as np
 from . import vision
 
 FASTEST = 520.0   # how much a number can change in a second
+RATE = [FASTEST]  # the same right now: more while we boost down (combat._boost_down)
 TRUST = 28.0      # how strongly a picture counts
 SMALL = 40.0      # the same on a small window: thin digits look more alike, so a small difference says more
 SURELY = 4        # pictures in a row with the coloured number until we believe that it is there
@@ -32,7 +33,7 @@ class Number:
         """Time went by: everything the number could have become since."""
         if self.at is None:
             return
-        r = int(FASTEST * max(0.0, min(1.0, now - self.at))) + 2
+        r = int(RATE[0] * max(0.0, min(1.0, now - self.at))) + 2
         c = np.cumsum(np.concatenate([np.zeros(r + 1), self.chance, np.zeros(r)]))
         self.chance = (c[2 * r + 1:] - c[:-2 * r - 1]) / (2 * r + 1) + 2e-6
 

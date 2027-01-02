@@ -1004,6 +1004,35 @@ def _tag(w):
 _TAGS = {}
 
 
+_NEAR = {}
+
+
+def _tags_below(frame):
+    """[(fit, x, y)] in pixels: the marks around the crosshair, looked at once more by their pure white alone. Close to a titan the mark
+    is bigger, two lie over each other, and our own wings shine behind them: so two titans right below us were not seen and the macro
+    left them (2026-12-31 21:52:43). In 380 pictures every real mark fits .72 or better this way and nothing else more than .55."""
+    H, W = frame.shape[:2]
+    if H not in _NEAR:
+        _NEAR[H] = [_tag(w * H / 2880).astype(np.float32) for w in (12, 13.5, 15, 16.5, 18, 20, 22, 24, 26, 28, 31)], \
+                   [_tag(w * H / 1440).astype(np.float32) for w in (12, 13.5, 15, 16.5, 18, 20, 22, 24, 26, 28, 31)]
+    halves, whole = _NEAR[H]
+    y0, x0 = int(.42 * H), int(W / 2 - .21 * H)
+    white = np.clip(frame[y0:int(.7 * H), x0:int(W / 2 + .21 * H)].min(axis=2).astype(np.float32) - 170, 0, 85)
+    half, maybe, found = cv2.resize(white, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA), [], []
+    for i, tag in enumerate(halves):
+        _, fit, _, at = cv2.minMaxLoc(cv2.matchTemplate(half, tag, cv2.TM_CCOEFF_NORMED))
+        maybe.append((fit, i, 2 * at[0], 2 * at[1]))
+    for _, i, x, y in sorted(maybe, reverse=True)[:4]:
+        h, w = whole[i].shape
+        left, top = max(0, x - 5), max(0, y - 5)
+        patch = white[top:top + h + 10, left:left + w + 10]
+        if patch.shape[0] >= h and patch.shape[1] >= w:
+            _, fit, _, at = cv2.minMaxLoc(cv2.matchTemplate(patch, whole[i], cv2.TM_CCOEFF_NORMED))
+            if fit >= .65:
+                found.append((fit, x0 + left + at[0] + w / 2, y0 + top + at[1] + h * 12 / 34))
+    return found
+
+
 def titan_tags(frame):
     """[(x, y)] window fractions of the marks over the titans, the surest first. Drawn over everything, also through fog, our
     own character and from 500 high, so it is the best way to find the last ones in Shiganshina. With the V below the
@@ -1036,7 +1065,7 @@ def titan_tags(frame):
         if fit >= .68 and not (x > .8 * W and y < .34 * H):     # there is the list of objectives
             found.append((fit, x, y))
     out = []
-    for fit, x, y in sorted(found, reverse=True):
+    for fit, x, y in sorted(found + _tags_below(frame), reverse=True):
         if all(math.hypot(x - a, y - b) > .006 * H for a, b in out):
             out.append((x, y))
     return [(x / W, y / H) for x, y in out]
