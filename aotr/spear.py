@@ -2,7 +2,7 @@
 The number is there once the spear sticks somewhere while we are too far away, gets smaller while we grapple in, and
 disappears when the spear pops. As long as a spear sticks there, no skill goes off and M1 does not throw another one
 (runs of 2026-12-21 23:51 and 2026-12-22 00:09). About 10 s after it landed the game removes it."""
-from .numbers import FASTEST, SURELY, Crosshair
+from .numbers import FASTEST, RATE, SURELY, Crosshair
 
 LAG = .02        # a picture is that old when it has been read
 KEYS = .10       # from the decision until the backflip lifts us: S twice
@@ -53,8 +53,8 @@ class Spear:
                 return both
             if self.known is not None:
                 passed = now - self.known[0]
-                self.steady = self.steady + 1 if abs(s.n - self.known[1]) < 20 + FASTEST * passed else 0
-                self.speed += min(.4, 20 * passed) * (max(-500.0, min(400.0, (s.n - self.known[1]) / max(.001, passed))) - self.speed)
+                self.steady = self.steady + 1 if abs(s.n - self.known[1]) < 20 + RATE[0] * passed else 0
+                self.speed += min(.4, 20 * passed) * (max(-500.0 if RATE[0] == FASTEST else -RATE[0], min(400.0, (s.n - self.known[1]) / max(.001, passed))) - self.speed)
             else:
                 self.speed = falling
             self.known = now, s.n
@@ -120,7 +120,8 @@ class Spear:
         2026-12-23 it waited there for the number to disappear, and the backflip came 0.2 to 0.3 s late."""
         if self.known is not None and self.steady >= 2 and now - self.known[0] < .25:
             passed = now - self.known[0] + LAG      # also when the last pictures could not be read
-            if self.soon(passed) < self.near:
+            # boosting down the number drops by 10 in every picture: the backflip a bit earlier, for what we fall until it lifts us
+            if self.soon(passed) < self.near + max(0.0, -self.speed - 500) * .08:
                 if self.speed < 50:                 # going up, it is not the time yet
                     self.close_at = self.close_at or now
                     # it pops at 0, and we go on falling until the keys are down. Too early once: a bit later this time

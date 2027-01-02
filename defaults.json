@@ -66,7 +66,7 @@
       }
     },
     "Shiganshina Breach": {
-      "about": "2 boosts to the wall, backflips there while the titans gather, 2 boosts over the wall, then the same fight as on Outskirts. The last titans are looked for inside the wall. After the cutscene it transforms on the headquarters right away. Needs thunder spears.",
+      "about": "2 boosts to the wall, backflips there while the titans gather, 1 boost over the wall, then the same fight as on Outskirts. The last titans are looked for inside the wall. After the cutscene it transforms on the headquarters right away. Needs thunder spears.",
       "mission": {
         "map": "SHIGANSHINA",
         "mode": "BREACH",
@@ -712,7 +712,7 @@
     "wall_catch": 130,
     "wall_flip_seconds": 2,
     "wall_look_seconds": 2.4,
-    "wall_across": 2,
+    "wall_across": 1,
     "wall_level": 8,
     "wall_over_most": 4,
     "wall_left": 450,
@@ -725,7 +725,7 @@
     "glance_degrees": 5,
     "hq_press_seconds": 4,
     "roof_degrees": 45,
-    "gate_comment": "Shiganshina, like the player does it: one boost for each number in wall_up (degrees up) towards the gate, wall_first_hops backflip, grapple down without W to wall_drop_first above the ground, then wall_hops double backflips (the first as soon as there is gas again, but not before wall_flip_seconds after the last boost; the others sooner when lower than wall_catch) while the titans gather, wall_look_seconds after the last one wall_across boosts over the wall (two; as soon as the wall is behind us it grapples straight down, wall_drop_height above the ground comes the last backflip, and then the fight starts; wall_pass_most = the longest it flies on when the wall can not be seen), wall_level degrees up and steeper when we are not high enough. More, up to wall_over_most, only when we surely read that we were lower than the wall; wall_left = how far it is then when it can not be read. gate_usual = so many degrees to the right it starts when the gate can not be seen from the ground. Then one backflip and the fight. The last titans: their marks say on which side of the wall they are (wall_unsure = so near the wall that it can not be told). On the other side: boost up until cross_above over the wall, straight over it, look for them, boost there, fight. hq_press_seconds = so long it stays on the roof of the headquarters pressing 1, roof_degrees = how steep it jumps off after that.",
+    "gate_comment": "Shiganshina, like the player does it: one boost for each number in wall_up (degrees up) towards the gate, wall_first_hops backflip, grapple down without W to wall_drop_first above the ground, then wall_hops double backflips (the first as soon as there is gas again, but not before wall_flip_seconds after the last boost; the others sooner when lower than wall_catch) while the titans gather, wall_look_seconds after the last one wall_across boosts over the wall (one; as soon as the wall is behind us it grapples straight down, wall_drop_height above the ground comes the last backflip, and then the fight starts; wall_pass_most = the longest it flies on when the wall can not be seen), wall_level degrees up and steeper when we are not high enough. More, up to wall_over_most, only when we surely read that we were lower than the wall; wall_left = how far it is then when it can not be read. gate_usual = so many degrees to the right it starts when the gate can not be seen from the ground. Then one backflip and the fight. The last titans: their marks say on which side of the wall they are (wall_unsure = so near the wall that it can not be told). On the other side: boost up until cross_above over the wall, straight over it, look for them, boost there, fight. hq_press_seconds = so long it stays on the roof of the headquarters pressing 1, roof_degrees = how steep it jumps off after that.",
     "hunt_turn_degrees": 60,
     "hunt_leash": 600
   },
